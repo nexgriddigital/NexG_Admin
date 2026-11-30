@@ -286,6 +286,10 @@ test('document totals, invoice status, numbering, and validation work accurately
 
   const shareUrl = buildDocumentShareUrl('tok_Abc123xyz', 'https://nexgrid.example.com/');
   assert.equal(shareUrl, 'https://nexgrid.example.com/?doc=tok_Abc123xyz');
+  assert.equal(
+    buildDocumentShareUrl('tok_Abc123xyz', 'https://nexgriddigital.github.io/NexG_Admin/index.html'),
+    'https://nexgriddigital.github.io/NexG_Admin/?doc=tok_Abc123xyz'
+  );
 
   const smsWithLink = interpolateSmsTemplate('update_inform', {
     customerName: 'Michael',

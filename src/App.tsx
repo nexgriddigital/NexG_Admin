@@ -273,7 +273,10 @@ export default function App() {
 
   function handleQuickSmsFromDocument(doc: BillingDocument) {
     const shareUrl = doc.publicToken
-      ? buildDocumentShareUrl(doc.publicToken, window.location.origin)
+      ? buildDocumentShareUrl(
+          doc.publicToken,
+          `${window.location.origin}${window.location.pathname}`
+        )
       : undefined;
 
     if (doc.docType === 'quote') {
@@ -386,7 +389,7 @@ export default function App() {
           <div className="flex items-center gap-3 min-w-0">
             <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white">
               <img
-                src="/assets/aistudio/logo_95537d8d.jpg"
+                src="./assets/aistudio/logo_95537d8d.jpg"
                 alt="Nexgrid Digital Solutions logo"
                 className="h-full w-full object-cover object-center scale-[1.25]"
               />

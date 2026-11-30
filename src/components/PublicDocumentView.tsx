@@ -124,7 +124,7 @@ export function PublicDocumentView({ token }: PublicDocumentViewProps) {
         <div className="max-w-md w-full rounded-xl border border-slate-200 bg-white p-6 text-center space-y-3">
           <div className="mx-auto h-12 w-12 overflow-hidden rounded-xl border border-slate-200 bg-white">
             <img
-              src="/assets/aistudio/logo_95537d8d.jpg"
+              src="./assets/aistudio/logo_95537d8d.jpg"
               alt="Nexgrid Digital Solutions logo"
               className="h-full w-full object-cover object-center scale-[1.25]"
             />
@@ -162,7 +162,7 @@ export function PublicDocumentView({ token }: PublicDocumentViewProps) {
             <div className="flex items-start gap-3.5">
               <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white">
                 <img
-                  src="/assets/aistudio/logo_95537d8d.jpg"
+                  src="./assets/aistudio/logo_95537d8d.jpg"
                   alt="Nexgrid Digital Solutions logo"
                   className="h-full w-full object-cover object-center scale-[1.25]"
                 />

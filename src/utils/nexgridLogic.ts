@@ -300,10 +300,10 @@ export function interpolateSmsTemplate(
 
 export function buildDocumentShareUrl(
   publicToken: string,
-  origin: string
+  baseUrl: string
 ): string {
-  const cleanOrigin = origin.replace(/\/+$/, '');
-  return `${cleanOrigin}/?doc=${encodeURIComponent(publicToken)}`;
+  const cleanBase = baseUrl.replace(/\/index\.html$/i, '').replace(/\/+$/, '');
+  return `${cleanBase}/?doc=${encodeURIComponent(publicToken)}`;
 }
 
 const GSM_7_BASIC_AND_EXT_CHARS =

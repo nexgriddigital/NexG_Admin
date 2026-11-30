@@ -370,7 +370,10 @@ export function InvoicesQuotesView({
 
   function handleCopyShareLink(doc: BillingDocument) {
     if (!doc.publicToken || typeof window === 'undefined') return;
-    const url = buildDocumentShareUrl(doc.publicToken, window.location.origin);
+    const url = buildDocumentShareUrl(
+      doc.publicToken,
+      `${window.location.origin}${window.location.pathname}`
+    );
     navigator.clipboard?.writeText(url).catch(() => {});
     setCopiedDocId(doc.id);
     window.setTimeout(() => {
@@ -1268,7 +1271,7 @@ export function InvoicesQuotesView({
                 <div className="flex items-start gap-3.5">
                   <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white">
                     <img
-                      src="/assets/aistudio/logo_95537d8d.jpg"
+                      src="./assets/aistudio/logo_95537d8d.jpg"
                       alt="Nexgrid Digital Solutions logo"
                       className="h-full w-full object-cover object-center scale-[1.25]"
                     />
@@ -1445,7 +1448,7 @@ export function InvoicesQuotesView({
                     <a
                       href={buildDocumentShareUrl(
                         previewDoc.publicToken,
-                        window.location.origin
+                        `${window.location.origin}${window.location.pathname}`
                       )}
                       target="_blank"
                       rel="noopener noreferrer"
