@@ -1,0 +1,341 @@
+{
+  "entities": {
+    "TeamUser": {
+      "title": "TeamUser",
+      "description": "Authorized agency staff member provisioned by the Master Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "role": { "type": "string", "enum": ["master", "staff"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "email", "role", "title", "isActive", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Agency client profile with contact phone, address, and status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "phone": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "company": { "type": "string", "maxLength": 160 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "phone", "email", "address", "company", "notes", "status", "createdAt", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Customer contract payment ledger entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "customerId": { "type": "number" },
+        "projectTitle": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "contractAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "paidDate": { "type": "string", "maxLength": 20 },
+        "method": { "type": "string", "maxLength": 180 },
+        "reference": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "customerId",
+        "projectTitle",
+        "contractAmount",
+        "paidAmount",
+        "dueDate",
+        "paidDate",
+        "method",
+        "reference",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DomainRecord": {
+      "title": "DomainRecord",
+      "description": "Client domain registration and expiry tracking entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "customerId": { "type": "number" },
+        "domainName": { "type": "string", "minLength": 3, "maxLength": 255 },
+        "registrar": { "type": "string", "maxLength": 120 },
+        "registrationDate": { "type": "string", "maxLength": 20 },
+        "expiryDate": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "renewalFee": { "type": "number" },
+        "autoRenew": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "customerId",
+        "domainName",
+        "registrar",
+        "registrationDate",
+        "expiryDate",
+        "renewalFee",
+        "autoRenew",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Agency expense categorized as CoGS or Owner's Drawings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "category": { "type": "string", "enum": ["cogs", "drawings"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "amount": { "type": "number" },
+        "expenseDate": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "vendorOrRecipient": { "type": "string", "maxLength": 160 },
+        "projectRef": { "type": "string", "maxLength": 200 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "category",
+        "title",
+        "amount",
+        "expenseDate",
+        "vendorOrRecipient",
+        "projectRef",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SmsLog": {
+      "title": "SmsLog",
+      "description": "SMS dispatch audit record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "customerId": { "type": "number" },
+        "recipientName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "phone": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "category": {
+          "type": "string",
+          "enum": [
+            "expiry_reminder",
+            "payment_reminder",
+            "payment_confirmation",
+            "project_update",
+            "update_inform"
+          ]
+        },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1600 },
+        "status": { "type": "string", "enum": ["sent", "logged", "failed"] },
+        "providerInfo": { "type": "string", "maxLength": 200 },
+        "sentByName": { "type": "string", "maxLength": 160 },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "customerId",
+        "recipientName",
+        "phone",
+        "category",
+        "message",
+        "status",
+        "providerInfo",
+        "sentByName",
+        "idempotencyKey",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BillingDocument": {
+      "title": "BillingDocument",
+      "description": "Agency quote or invoice with bounded line items.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "docType": { "type": "string", "enum": ["quote", "invoice"] },
+        "docNumber": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "customerId": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "issueDate": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "dueOrValidDate": { "type": "string", "maxLength": 20 },
+        "baseStatus": {
+          "type": "string",
+          "enum": ["draft", "sent", "accepted", "declined", "paid"]
+        },
+        "discountAmount": { "type": "number" },
+        "taxRate": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "items": { "type": "array" },
+        "publicToken": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_\\-]+$"
+        },
+        "respondedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "docType",
+        "docNumber",
+        "customerId",
+        "title",
+        "issueDate",
+        "dueOrValidDate",
+        "baseStatus",
+        "discountAmount",
+        "taxRate",
+        "paidAmount",
+        "notes",
+        "items",
+        "publicToken",
+        "respondedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicBillingDocument": {
+      "title": "PublicBillingDocument",
+      "description": "Token-scoped client-facing projection of a quote or invoice supporting public quote acceptance/rejection.",
+      "type": "object",
+      "properties": {
+        "documentId": { "type": "number" },
+        "docType": { "type": "string", "enum": ["quote", "invoice"] },
+        "docNumber": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "issueDate": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "dueOrValidDate": { "type": "string", "maxLength": 20 },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "sent", "accepted", "declined", "partial", "paid", "overdue"]
+        },
+        "baseStatus": {
+          "type": "string",
+          "enum": ["draft", "sent", "accepted", "declined", "paid"]
+        },
+        "discountAmount": { "type": "number" },
+        "taxRate": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "subtotal": { "type": "number" },
+        "taxAmount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "respondedAt": { "type": "string", "format": "date-time" },
+        "customerName": { "type": "string", "maxLength": 160 },
+        "customerCompany": { "type": "string", "maxLength": 160 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "customerEmail": { "type": "string", "maxLength": 160 },
+        "customerAddress": { "type": "string", "maxLength": 300 },
+        "items": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "documentId",
+        "docType",
+        "docNumber",
+        "title",
+        "issueDate",
+        "dueOrValidDate",
+        "status",
+        "baseStatus",
+        "discountAmount",
+        "taxRate",
+        "paidAmount",
+        "subtotal",
+        "taxAmount",
+        "totalAmount",
+        "notes",
+        "respondedAt",
+        "customerName",
+        "customerCompany",
+        "customerPhone",
+        "customerEmail",
+        "customerAddress",
+        "items",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MetaConfig": {
+      "title": "MetaConfig",
+      "description": "Workspace initialization state flag (tracks one-time demo seed).",
+      "type": "object",
+      "properties": {
+        "demoSeeded": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["demoSeeded", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/teamUsers/{userKey}": {
+      "schema": { "$ref": "#/entities/TeamUser" },
+      "description": "Authorized staff allowlist managed solely by Master Admin."
+    },
+    "/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Agency customer directory."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Agency customer payment records."
+    },
+    "/domains/{domainId}": {
+      "schema": { "$ref": "#/entities/DomainRecord" },
+      "description": "Tracked customer domain expiries."
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "CoGS and Owner's Drawings ledger."
+    },
+    "/smsLogs/{smsId}": {
+      "schema": { "$ref": "#/entities/SmsLog" },
+      "description": "SMS dispatch logs."
+    },
+    "/documents/{docId}": {
+      "schema": { "$ref": "#/entities/BillingDocument" },
+      "description": "Agency quotes and invoices."
+    },
+    "/publicDocuments/{publicToken}": {
+      "schema": { "$ref": "#/entities/PublicBillingDocument" },
+      "description": "Token-scoped client quote/invoice view and public quote response target."
+    },
+    "/meta/{metaId}": {
+      "schema": { "$ref": "#/entities/MetaConfig" },
+      "description": "Workspace initialization configuration."
+    }
+  }
+}

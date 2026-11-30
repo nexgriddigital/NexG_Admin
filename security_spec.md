@@ -1,0 +1,24 @@
+# Nexgrid Admin System — Firestore Security Specification (Phase 0)
+
+## 1. Data Invariants
+1. **Default Deny**: Every unspecified path in Firestore MUST return `PERMISSION_DENIED`.
+2. **Verified Identity**: No authenticated read or write is allowed unless `request.auth != null && request.auth.token.email_verified == true`.
+3. **Authorized Team Gate**: Operational agency collections (`customers`, `payments`, `domains`, `expenses`, `smsLogs`, `documents`) are strictly restricted to Master Admin emails (`nexgriddigital@gmail.com`, `amanuealhailu007@gmail.com`) or active staff records in `/teamUsers/{emailKey}` where `isActive == true`. Public/unauthenticated users or arbitrary Google users MUST NEVER read or write agency collections.
+4. **Master-Only Provisioning & Reset**: Only `isMasterAdmin()` can `list`, `create`, `update`, or `delete` `/teamUsers/{userKey}` or write `/meta/{metaId}`. A staff member can only `get` their own `/teamUsers/{emailDocId(request.auth.token.email)}` record.
+5. **Relational Integrity**: `payments`, `domains`, and `documents` MUST reference an existing `/customers/{customerId}` on creation (`exists(...)`), and `customerId` is immutable on update (unless changed by verified team member to another existing customer? No—keep `customerId` validated via `exists()` on create/update).
+6. **Public Quote Portal Isolation**: Unauthenticated clients may `get` `/publicDocuments/{publicToken}` ONLY with a valid 16–64 char token ID (never `list`). Unauthenticated `update` on `/publicDocuments/{publicToken}` is strictly limited to quotes currently in `draft` or `sent` `baseStatus` transitioning to `accepted` or `declined`, mutating ONLY `['baseStatus', 'status', 'respondedAt', 'updatedAt']`, with `respondedAt == request.time` and `updatedAt == request.time`. Once `accepted` or `declined`, public updates are locked (terminal state locking).
+7. **Temporal & Structural Integrity**: Every document enforces strict `keys().hasAll(...)` + `keys().hasOnly(...)`, string `.size()` limits, bounded `items` list (`size >= 1 && size <= 50`), and server-validated `createdAt == request.time` / `updatedAt == request.time`.
+
+## 2. The "Dirty Dozen" Payloads (Expected: PERMISSION_DENIED)
+1. **Unauthenticated read of customers**: `GET /customers/1` with `auth = null` -> DENIED.
+2. **Arbitrary Google user read of agency docs**: `LIST /documents` with `auth = { email: "stranger@gmail.com", email_verified: true }` -> DENIED.
+3. **Unverified email spoof as Master**: `GET /customers/1` with `auth = { email: "nexgriddigital@gmail.com", email_verified: false }` -> DENIED.
+4. **Staff privilege escalation**: `CREATE /teamUsers/hacker_at_gmail_dot_com` with `{ role: "master", ... }` by non-master staff -> DENIED.
+5. **Shadow / Ghost field injection**: `CREATE /customers/999` with valid fields + `{ isVerified: true }` -> DENIED (`hasOnly` rejects).
+6. **Client-forged createdAt timestamp**: `CREATE /customers/999` with `createdAt: Timestamp(2020-01-01)` instead of `request.time` -> DENIED.
+7. **Orphaned payment creation**: `CREATE /payments/999` with `customerId: 999999` (non-existent customer) -> DENIED (`exists()` fails).
+8. **ID Poisoning**: `CREATE /customers/` with ID `"x".repeat(200)` or `"bad/id$!"` -> DENIED (`isValidId` rejects).
+9. **Unauthenticated list scraping of publicDocuments**: `LIST /publicDocuments` with `auth = null` -> DENIED.
+10. **Public mutation of invoice via quote endpoint**: `UPDATE /publicDocuments/{token}` where `docType == 'invoice'` with `{ baseStatus: 'paid', status: 'paid' }` as `auth = null` -> DENIED.
+11. **Public state reversal / re-vote**: `UPDATE /publicDocuments/{token}` where existing `baseStatus == 'accepted'` attempting `{ baseStatus: 'declined' }` as `auth = null` -> DENIED (terminal lock).
+12. **Public price tampering**: `UPDATE /publicDocuments/{token}` attempting to change `totalAmount: 1` or `items` alongside `baseStatus: 'accepted'` as `auth = null` -> DENIED (`affectedKeys().hasOnly` rejects).

@@ -641,3 +641,15 @@ export function parsePaymentMethod(rawMethod: string): {
   }
   return { method: 'Cash', bankName: '', bankAccount: '' };
 }
+
+export function emailToDocId(email: string): string {
+  return email
+    .trim()
+    .toLowerCase()
+    .replaceAll('_', '_u_')
+    .replaceAll('@', '_at_')
+    .replaceAll('.', '_dot_')
+    .replaceAll('+', '_plus_')
+    .replaceAll('-', '_dash_');
+}
+

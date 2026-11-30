@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: nexgrid-admin
+    runtime: node
+    plan: starter
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATA_DIR
+        value: /var/data
+      - key: MASTER_ADMIN_EMAIL
+        value: amanuealhailu007@gmail.com
+      - key: MASTER_ADMIN_PASSWORD
+        sync: false
+      - key: SMS_ETHIOPIA_API_KEY
+        sync: false
+    disk:
+      name: nexgrid-sqlite-data
+      mountPath: /var/data
+      sizeGB: 1

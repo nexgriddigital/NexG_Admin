@@ -5,6 +5,7 @@ import {
   createUser,
   deleteUser,
   fetchUsers,
+  sendStaffPasswordReset,
   updateUser,
 } from '../api/client';
 import { Modal } from './Modal';
@@ -17,6 +18,7 @@ export function UsersView({ currentUser }: UsersViewProps) {
   const [users, setUsers] = useState<AppUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [newForm, setNewForm] = useState({
@@ -27,10 +29,6 @@ export function UsersView({ currentUser }: UsersViewProps) {
   });
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
-
-  const [resetTarget, setResetTarget] = useState<AppUser | null>(null);
-  const [resetPassword, setResetPassword] = useState('');
-  const [resetError, setResetError] = useState<string | null>(null);
 
   async function loadUsers() {
     setLoading(true);
@@ -52,9 +50,10 @@ export function UsersView({ currentUser }: UsersViewProps) {
   async function handleCreateUser(e: React.FormEvent) {
     e.preventDefault();
     setCreateError(null);
+    setStatusMessage(null);
 
     if (!newForm.name.trim() || !newForm.email.trim()) {
-      setCreateError('Name and email are required.');
+      setCreateError('Name and email address are required.');
       return;
     }
     if (newForm.password.length < 8) {
@@ -64,7 +63,7 @@ export function UsersView({ currentUser }: UsersViewProps) {
 
     setCreating(true);
     try {
-      await createUser(newForm);
+      const res = await createUser(newForm);
       setCreateOpen(false);
       setNewForm({
         name: '',
@@ -72,6 +71,9 @@ export function UsersView({ currentUser }: UsersViewProps) {
         title: 'Contract Developer',
         password: '',
       });
+      if (res.note) {
+        setStatusMessage(res.note);
+      }
       await loadUsers();
     } catch (err) {
       setCreateError(
@@ -83,37 +85,34 @@ export function UsersView({ currentUser }: UsersViewProps) {
   }
 
   async function handleToggleActive(user: AppUser) {
+    setStatusMessage(null);
     try {
-      await updateUser(user.id, { isActive: !user.isActive });
+      await updateUser(user, { isActive: !user.isActive });
       await loadUsers();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to update user.');
     }
   }
 
-  async function handleResetPassword(e: React.FormEvent) {
-    e.preventDefault();
-    if (!resetTarget) return;
-    setResetError(null);
-    if (resetPassword.length < 8) {
-      setResetError('New password must be at least 8 characters.');
-      return;
-    }
+  async function handleSendResetEmail(user: AppUser) {
+    setError(null);
+    setStatusMessage(null);
     try {
-      await updateUser(resetTarget.id, { password: resetPassword });
-      setResetTarget(null);
-      setResetPassword('');
-      await loadUsers();
+      await sendStaffPasswordReset(user.email);
+      setStatusMessage(`Password reset email sent to ${user.email}.`);
     } catch (err) {
-      setResetError(
-        err instanceof Error ? err.message : 'Unable to reset password.'
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to send password reset email.'
       );
     }
   }
 
   async function handleDeleteUser(user: AppUser) {
+    setStatusMessage(null);
     try {
-      await deleteUser(user.id);
+      await deleteUser(user);
       await loadUsers();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to delete user.');
@@ -168,6 +167,15 @@ export function UsersView({ currentUser }: UsersViewProps) {
         </div>
       )}
 
+      {statusMessage && (
+        <div
+          role="status"
+          className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800"
+        >
+          {statusMessage}
+        </div>
+      )}
+
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
         {loading ? (
           <div className="p-8 text-center text-sm text-slate-500">
@@ -189,7 +197,7 @@ export function UsersView({ currentUser }: UsersViewProps) {
               <tbody className="divide-y divide-slate-100">
                 {users.map((u) => (
                   <tr
-                    key={u.id}
+                    key={`${u.role}-${u.email}`}
                     className="hover:bg-slate-50/80 transition-colors"
                   >
                     <td className="px-5 py-3.5 font-semibold text-slate-900">
@@ -253,12 +261,9 @@ export function UsersView({ currentUser }: UsersViewProps) {
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              setResetTarget(u);
-                              setResetPassword('');
-                              setResetError(null);
-                            }}
-                            aria-label={`Reset password for ${u.name}`}
+                            onClick={() => handleSendResetEmail(u)}
+                            aria-label={`Send password reset email to ${u.name}`}
+                            title="Send password reset email"
                             className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
                           >
                             <KeyRound className="h-4 w-4" />
@@ -287,7 +292,7 @@ export function UsersView({ currentUser }: UsersViewProps) {
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         title="Create Agency User"
-        subtitle="Provision login credentials for a team member or contractor."
+        subtitle="Provision email and password credentials for a team member or contractor."
       >
         <form onSubmit={handleCreateUser} className="space-y-4">
           <div>
@@ -390,59 +395,6 @@ export function UsersView({ currentUser }: UsersViewProps) {
               className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
             >
               {creating ? 'Creating...' : 'Create User'}
-            </button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Reset Password Modal */}
-      <Modal
-        open={Boolean(resetTarget)}
-        onClose={() => setResetTarget(null)}
-        title="Reset User Password"
-        subtitle={resetTarget ? `${resetTarget.name} (${resetTarget.email})` : ''}
-      >
-        <form onSubmit={handleResetPassword} className="space-y-4">
-          <div>
-            <label
-              htmlFor="reset-user-pw"
-              className="block text-sm font-medium text-slate-700 mb-1"
-            >
-              New Password *
-            </label>
-            <input
-              id="reset-user-pw"
-              type="password"
-              required
-              value={resetPassword}
-              onChange={(e) => setResetPassword(e.target.value)}
-              placeholder="Minimum 8 characters"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
-            />
-          </div>
-
-          {resetError && (
-            <div
-              role="alert"
-              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
-            >
-              {resetError}
-            </div>
-          )}
-
-          <div className="flex items-center justify-end gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => setResetTarget(null)}
-              className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"
-            >
-              Update Password
             </button>
           </div>
         </form>

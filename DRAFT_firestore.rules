@@ -1,0 +1,461 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Phase 3: Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPublicToken(token) {
+      return token is string && token.size() >= 16 && token.size() <= 64 && token.matches('^[A-Za-z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true && request.auth.token.email is string;
+    }
+
+    function emailDocId(email) {
+      return email.lower()
+        .replace('_', '_u_')
+        .replace('@', '_at_')
+        .replace('\\.', '_dot_')
+        .replace('\\+', '_plus_')
+        .replace('-', '_dash_');
+    }
+
+    function isMasterAdmin() {
+      return isSignedIn() && (
+        request.auth.token.email.lower() == 'nexgriddigital@gmail.com' ||
+        request.auth.token.email.lower() == 'amanuealhailu007@gmail.com'
+      );
+    }
+
+    function isActiveStaff() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/teamUsers/$(emailDocId(request.auth.token.email))) &&
+        get(/databases/$(database)/documents/teamUsers/$(emailDocId(request.auth.token.email))).data.isActive == true;
+    }
+
+    function isTeamMember() {
+      return isMasterAdmin() || isActiveStaff();
+    }
+
+    function isPositiveInt(val) {
+      return val is int && val > 0;
+    }
+
+    function isNonNegNumber(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+
+    // Entity Validation Blueprints (Pillar 2)
+    function isValidTeamUser(data) {
+      return data.keys().hasAll(['id', 'name', 'email', 'role', 'title', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'email', 'role', 'title', 'isActive', 'createdAt', 'updatedAt'])
+        && isPositiveInt(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.role in ['master', 'staff']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomer(data) {
+      return data.keys().hasAll(['id', 'name', 'phone', 'email', 'address', 'company', 'notes', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'phone', 'email', 'address', 'company', 'notes', 'status', 'createdAt', 'updatedAt'])
+        && isPositiveInt(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.phone is string && data.phone.size() >= 1 && data.phone.size() <= 40
+        && data.email is string && data.email.size() <= 160
+        && data.address is string && data.address.size() >= 1 && data.address.size() <= 300
+        && data.company is string && data.company.size() <= 160
+        && data.notes is string && data.notes.size() <= 2000
+        && data.status in ['active', 'inactive']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll(['id', 'customerId', 'projectTitle', 'contractAmount', 'paidAmount', 'dueDate', 'paidDate', 'method', 'reference', 'notes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'customerId', 'projectTitle', 'contractAmount', 'paidAmount', 'dueDate', 'paidDate', 'method', 'reference', 'notes', 'createdAt', 'updatedAt'])
+        && isPositiveInt(data.id)
+        && isPositiveInt(data.customerId)
+        && data.projectTitle is string && data.projectTitle.size() >= 1 && data.projectTitle.size() <= 200
+        && (data.contractAmount is int || data.contractAmount is float) && data.contractAmount > 0
+        && isNonNegNumber(data.paidAmount)
+        && data.dueDate is string && data.dueDate.size() <= 20
+        && data.paidDate is string && data.paidDate.size() <= 20
+        && data.method is string && data.method.size() <= 180
+        && data.reference is string && data.reference.size() <= 120
+        && data.notes is string && data.notes.size() <= 2000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDomain(data) {
+      return data.keys().hasAll(['id', 'customerId', 'domainName', 'registrar', 'registrationDate', 'expiryDate', 'renewalFee', 'autoRenew', 'notes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'customerId', 'domainName', 'registrar', 'registrationDate', 'expiryDate', 'renewalFee', 'autoRenew', 'notes', 'createdAt', 'updatedAt'])
+        && isPositiveInt(data.id)
+        && isPositiveInt(data.customerId)
+        && data.domainName is string && data.domainName.size() >= 3 && data.domainName.size() <= 255
+        && data.registrar is string && data.registrar.size() <= 120
+        && data.registrationDate is string && data.registrationDate.size() <= 20
+        && data.expiryDate is string && data.expiryDate.size() >= 4 && data.expiryDate.size() <= 20
+        && isNonNegNumber(data.renewalFee)
+        && data.autoRenew is bool
+        && data.notes is string && data.notes.size() <= 2000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExpense(data) {
+      return data.keys().hasAll(['id', 'category', 'title', 'amount', 'expenseDate', 'vendorOrRecipient', 'projectRef', 'notes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'category', 'title', 'amount', 'expenseDate', 'vendorOrRecipient', 'projectRef', 'notes', 'createdAt', 'updatedAt'])
+        && isPositiveInt(data.id)
+        && data.category in ['cogs', 'drawings']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && (data.amount is int || data.amount is float) && data.amount > 0
+        && data.expenseDate is string && data.expenseDate.size() >= 4 && data.expenseDate.size() <= 20
+        && data.vendorOrRecipient is string && data.vendorOrRecipient.size() <= 160
+        && data.projectRef is string && data.projectRef.size() <= 200
+        && data.notes is string && data.notes.size() <= 2000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSmsLog(data) {
+      return data.keys().hasAll(['id', 'customerId', 'recipientName', 'phone', 'category', 'message', 'status', 'providerInfo', 'sentByName', 'idempotencyKey', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'customerId', 'recipientName', 'phone', 'category', 'message', 'status', 'providerInfo', 'sentByName', 'idempotencyKey', 'createdAt', 'updatedAt'])
+        && isPositiveInt(data.id)
+        && (data.customerId == null || isPositiveInt(data.customerId))
+        && data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 160
+        && data.phone is string && data.phone.size() >= 1 && data.phone.size() <= 40
+        && data.category in ['expiry_reminder', 'payment_reminder', 'payment_confirmation', 'project_update', 'update_inform']
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 1600
+        && data.status in ['sent', 'logged', 'failed']
+        && data.providerInfo is string && data.providerInfo.size() <= 200
+        && data.sentByName is string && data.sentByName.size() <= 160
+        && data.idempotencyKey is string && data.idempotencyKey.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDocumentItems(items) {
+      return items is list
+        && items.size() >= 1
+        && items.size() <= 50
+        && items[0] is map
+        && items[0].keys().hasAll(['description', 'quantity', 'unitPrice'])
+        && items[0].keys().hasOnly(['id', 'description', 'quantity', 'unitPrice'])
+        && items[0].description is string && items[0].description.size() >= 1 && items[0].description.size() <= 300
+        && (items[0].quantity is int || items[0].quantity is float) && items[0].quantity > 0
+        && isNonNegNumber(items[0].unitPrice);
+    }
+
+    function isValidBillingDocument(data) {
+      return data.keys().hasAll(['id', 'docType', 'docNumber', 'customerId', 'title', 'issueDate', 'dueOrValidDate', 'baseStatus', 'discountAmount', 'taxRate', 'paidAmount', 'notes', 'items', 'publicToken', 'respondedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'docType', 'docNumber', 'customerId', 'title', 'issueDate', 'dueOrValidDate', 'baseStatus', 'discountAmount', 'taxRate', 'paidAmount', 'notes', 'items', 'publicToken', 'respondedAt', 'createdAt', 'updatedAt'])
+        && isPositiveInt(data.id)
+        && data.docType in ['quote', 'invoice']
+        && data.docNumber is string && data.docNumber.size() >= 1 && data.docNumber.size() <= 60
+        && isPositiveInt(data.customerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.issueDate is string && data.issueDate.size() >= 4 && data.issueDate.size() <= 20
+        && data.dueOrValidDate is string && data.dueOrValidDate.size() <= 20
+        && data.baseStatus in ['draft', 'sent', 'accepted', 'declined', 'paid']
+        && isNonNegNumber(data.discountAmount)
+        && isNonNegNumber(data.taxRate) && data.taxRate <= 100
+        && isNonNegNumber(data.paidAmount)
+        && data.notes is string && data.notes.size() <= 2000
+        && isValidDocumentItems(data.items)
+        && isValidPublicToken(data.publicToken)
+        && data.respondedAt is string && data.respondedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicDocument(data) {
+      return data.keys().hasAll([
+          'documentId', 'docType', 'docNumber', 'title', 'issueDate', 'dueOrValidDate',
+          'status', 'baseStatus', 'discountAmount', 'taxRate', 'paidAmount',
+          'subtotal', 'taxAmount', 'totalAmount', 'notes', 'respondedAt',
+          'customerName', 'customerCompany', 'customerPhone', 'customerEmail', 'customerAddress',
+          'items', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'documentId', 'docType', 'docNumber', 'title', 'issueDate', 'dueOrValidDate',
+          'status', 'baseStatus', 'discountAmount', 'taxRate', 'paidAmount',
+          'subtotal', 'taxAmount', 'totalAmount', 'notes', 'respondedAt',
+          'customerName', 'customerCompany', 'customerPhone', 'customerEmail', 'customerAddress',
+          'items', 'createdAt', 'updatedAt'
+        ])
+        && isPositiveInt(data.documentId)
+        && data.docType in ['quote', 'invoice']
+        && data.docNumber is string && data.docNumber.size() >= 1 && data.docNumber.size() <= 60
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.issueDate is string && data.issueDate.size() >= 4 && data.issueDate.size() <= 20
+        && data.dueOrValidDate is string && data.dueOrValidDate.size() <= 20
+        && data.status in ['draft', 'sent', 'accepted', 'declined', 'partial', 'paid', 'overdue']
+        && data.baseStatus in ['draft', 'sent', 'accepted', 'declined', 'paid']
+        && isNonNegNumber(data.discountAmount)
+        && isNonNegNumber(data.taxRate) && data.taxRate <= 100
+        && isNonNegNumber(data.paidAmount)
+        && isNonNegNumber(data.subtotal)
+        && isNonNegNumber(data.taxAmount)
+        && isNonNegNumber(data.totalAmount)
+        && data.notes is string && data.notes.size() <= 2000
+        && (data.respondedAt == null || data.respondedAt is timestamp)
+        && data.customerName is string && data.customerName.size() <= 160
+        && data.customerCompany is string && data.customerCompany.size() <= 160
+        && data.customerPhone is string && data.customerPhone.size() <= 40
+        && data.customerEmail is string && data.customerEmail.size() <= 160
+        && data.customerAddress is string && data.customerAddress.size() <= 300
+        && isValidDocumentItems(data.items)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMetaConfig(data) {
+      return data.keys().hasAll(['demoSeeded', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['demoSeeded', 'createdAt', 'updatedAt'])
+        && data.demoSeeded is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Team Users (Master-only provisioning; self-get allowed for verified staff login check)
+    match /teamUsers/{userKey} {
+      allow get: if isValidId(userKey) && (
+        isMasterAdmin() ||
+        (isSignedIn() && userKey == emailDocId(request.auth.token.email))
+      );
+      allow list: if isMasterAdmin();
+      allow create: if isMasterAdmin()
+        && isValidId(userKey)
+        && isValidTeamUser(incoming())
+        && userKey == emailDocId(incoming().email)
+        && incoming().role == 'staff'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isMasterAdmin()
+        && isValidId(userKey)
+        && isValidTeamUser(incoming())
+        && incoming().id == existing().id
+        && incoming().email == existing().email
+        && incoming().role == existing().role
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isActive', 'title', 'name', 'updatedAt']);
+      allow delete: if isMasterAdmin() && isValidId(userKey) && existing().role != 'master';
+    }
+
+    // Customers
+    match /customers/{customerId} {
+      allow get: if isValidId(customerId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isValidId(customerId)
+        && isValidCustomer(incoming())
+        && string(incoming().id) == customerId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isTeamMember();
+      allow update: if isValidId(customerId)
+        && isValidCustomer(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'email', 'address', 'company', 'notes', 'status', 'updatedAt'])
+        && isTeamMember();
+      allow delete: if isValidId(customerId) && isTeamMember();
+    }
+
+    // Payments
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isValidId(paymentId)
+        && isValidPayment(incoming())
+        && string(incoming().id) == paymentId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isTeamMember()
+        && (
+          exists(/databases/$(database)/documents/customers/$(string(incoming().customerId))) ||
+          existsAfter(/databases/$(database)/documents/customers/$(string(incoming().customerId)))
+        );
+      allow update: if isValidId(paymentId)
+        && isValidPayment(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['customerId', 'projectTitle', 'contractAmount', 'paidAmount', 'dueDate', 'paidDate', 'method', 'reference', 'notes', 'updatedAt'])
+        && isTeamMember()
+        && exists(/databases/$(database)/documents/customers/$(string(incoming().customerId)));
+      allow delete: if isValidId(paymentId) && isTeamMember();
+    }
+
+    // Domains
+    match /domains/{domainId} {
+      allow get: if isValidId(domainId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isValidId(domainId)
+        && isValidDomain(incoming())
+        && string(incoming().id) == domainId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isTeamMember()
+        && (
+          exists(/databases/$(database)/documents/customers/$(string(incoming().customerId))) ||
+          existsAfter(/databases/$(database)/documents/customers/$(string(incoming().customerId)))
+        );
+      allow update: if isValidId(domainId)
+        && isValidDomain(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['customerId', 'domainName', 'registrar', 'registrationDate', 'expiryDate', 'renewalFee', 'autoRenew', 'notes', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['expiryDate', 'updatedAt'])
+        )
+        && isTeamMember()
+        && exists(/databases/$(database)/documents/customers/$(string(incoming().customerId)));
+      allow delete: if isValidId(domainId) && isTeamMember();
+    }
+
+    // Expenses
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isValidId(expenseId)
+        && isValidExpense(incoming())
+        && string(incoming().id) == expenseId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isTeamMember();
+      allow update: if isValidId(expenseId)
+        && isValidExpense(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['category', 'title', 'amount', 'expenseDate', 'vendorOrRecipient', 'projectRef', 'notes', 'updatedAt'])
+        && isTeamMember();
+      allow delete: if isValidId(expenseId) && isTeamMember();
+    }
+
+    // SMS Logs
+    match /smsLogs/{smsId} {
+      allow get: if isValidId(smsId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isValidId(smsId)
+        && isValidSmsLog(incoming())
+        && string(incoming().id) == smsId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isTeamMember();
+      allow delete: if isValidId(smsId) && isTeamMember();
+    }
+
+    // Billing Documents (Quotes & Invoices)
+    match /documents/{docId} {
+      allow get: if isValidId(docId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isValidId(docId)
+        && isValidBillingDocument(incoming())
+        && string(incoming().id) == docId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isTeamMember()
+        && (
+          exists(/databases/$(database)/documents/customers/$(string(incoming().customerId))) ||
+          existsAfter(/databases/$(database)/documents/customers/$(string(incoming().customerId)))
+        )
+        && existsAfter(/databases/$(database)/documents/publicDocuments/$(incoming().publicToken));
+      allow update: if isValidId(docId)
+        && isValidBillingDocument(incoming())
+        && incoming().id == existing().id
+        && incoming().docType == existing().docType
+        && incoming().publicToken == existing().publicToken
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['docNumber', 'customerId', 'title', 'issueDate', 'dueOrValidDate', 'baseStatus', 'discountAmount', 'taxRate', 'paidAmount', 'notes', 'items', 'respondedAt', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'baseStatus', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['baseStatus', 'respondedAt', 'updatedAt'])
+        )
+        && isTeamMember()
+        && exists(/databases/$(database)/documents/customers/$(string(incoming().customerId)));
+      allow delete: if isValidId(docId) && isTeamMember();
+    }
+
+    // Public Shareable Quote / Invoice Portal (Token-scoped get + Quote Accept/Reject)
+    match /publicDocuments/{publicToken} {
+      allow get: if isValidPublicToken(publicToken);
+      allow list: if isTeamMember();
+      allow create: if isValidPublicToken(publicToken)
+        && isValidPublicDocument(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isTeamMember();
+      allow update: if isValidPublicToken(publicToken)
+        && isValidPublicDocument(incoming())
+        && incoming().documentId == existing().documentId
+        && incoming().docType == existing().docType
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Authenticated Team Member syncing edits or payments
+          (
+            isTeamMember() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'docNumber', 'title', 'issueDate', 'dueOrValidDate', 'status', 'baseStatus',
+              'discountAmount', 'taxRate', 'paidAmount', 'subtotal', 'taxAmount', 'totalAmount',
+              'notes', 'respondedAt', 'customerName', 'customerCompany', 'customerPhone',
+              'customerEmail', 'customerAddress', 'items', 'updatedAt'
+            ])
+          ) ||
+          // Tier 2: Unauthenticated Client accepting or rejecting an open Quote (Terminal lock on accepted/declined)
+          (
+            existing().docType == 'quote' &&
+            existing().baseStatus in ['draft', 'sent'] &&
+            incoming().baseStatus in ['accepted', 'declined'] &&
+            incoming().status == incoming().baseStatus &&
+            incoming().respondedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['baseStatus', 'status', 'respondedAt', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidPublicToken(publicToken) && isTeamMember();
+    }
+
+    // Workspace Initialization Config (Master Admin writes; team reads)
+    match /meta/{metaId} {
+      allow get: if isValidId(metaId) && isTeamMember();
+      allow create: if isValidId(metaId)
+        && isValidMetaConfig(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isMasterAdmin();
+      allow update: if isValidId(metaId)
+        && isValidMetaConfig(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['demoSeeded', 'updatedAt'])
+        && isMasterAdmin();
+    }
+  }
+}

@@ -9,6 +9,7 @@ import {
   calculatePaymentSummary,
   computeInvoiceStatus,
   computePaymentStatus,
+  emailToDocId,
   formatMoney,
   formatPaymentMethod,
   generateNextDocumentNumber,
@@ -328,3 +329,15 @@ test('payment method choices, formatting, and round-trip parsing work cleanly', 
     bankAccount: '',
   });
 });
+
+test('emailToDocId encodes emails deterministically matching Firestore rule escapes without collisions', () => {
+  assert.equal(
+    emailToDocId('  Nexgrid.Dev+team_1-ops@Gmail.com '),
+    'nexgrid_dot_dev_plus_team_u_1_dash_ops_at_gmail_dot_com'
+  );
+  assert.notEqual(
+    emailToDocId('a.b@nexgrid.lol'),
+    emailToDocId('a_dot_b@nexgrid.lol')
+  );
+});
+

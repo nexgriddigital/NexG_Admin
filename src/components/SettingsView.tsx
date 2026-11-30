@@ -56,9 +56,17 @@ export function SettingsView({
       setConfirmPassword('');
       setPwSuccess('Your password has been updated.');
     } catch (err) {
-      setPwError(
-        err instanceof Error ? err.message : 'Unable to update password.'
-      );
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
+        setPwError('Current password is incorrect.');
+      } else {
+        setPwError(
+          err instanceof Error ? err.message : 'Unable to update password.'
+        );
+      }
     } finally {
       setPwSaving(false);
     }

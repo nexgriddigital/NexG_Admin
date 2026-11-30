@@ -14,22 +14,23 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { onAuthStateChanged } from 'firebase/auth';
 import type {
   AgencySnapshot,
   AppUser,
-  AuthStatusResponse,
   BillingDocument,
   Customer,
   DomainRecord,
   Payment,
 } from './types';
 import {
-  fetchAuthStatus,
+  ensureInitialAgencyDataSeeded,
   fetchSnapshot,
   logoutSession,
-  setAuthToken,
-  setUnauthorizedHandler,
+  refreshAuthVerification,
+  resolveAuthorizedUser,
 } from './api/client';
+import { auth } from './lib/firebase';
 import { AuthScreen } from './components/AuthScreen';
 import { CustomersView } from './components/CustomersView';
 import { DomainsView } from './components/DomainsView';
@@ -66,7 +67,7 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 export default function App() {
-  const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
+  const [authInitializing, setAuthInitializing] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
   const [snapshot, setSnapshot] = useState<AgencySnapshot | null>(null);
@@ -76,47 +77,12 @@ export default function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [smsPrefill, setSmsPrefill] = useState<SmsComposerPrefill | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
-
-  async function loadAuthStatus() {
-    setAuthError(null);
-    try {
-      const status = await fetchAuthStatus();
-      setAuthStatus(status);
-    } catch (err) {
-      setAuthError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to reach Nexgrid Admin server.'
-      );
-    }
-  }
+  const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
 
   const [publicDocToken] = useState<string>(() => {
     if (typeof window === 'undefined') return '';
     return new URLSearchParams(window.location.search).get('doc')?.trim() || '';
   });
-
-  useEffect(() => {
-    if (publicDocToken) return;
-    loadAuthStatus();
-    setUnauthorizedHandler((msg) => {
-      setCurrentUser(null);
-      setSnapshot(null);
-      setSmsPrefill(null);
-      setSessionNotice(msg);
-      loadAuthStatus();
-    });
-    return () => setUnauthorizedHandler(null);
-  }, [publicDocToken]);
-
-  useEffect(() => {
-    if (!currentUser || publicDocToken) return;
-    if (activeTab === 'invoices' || activeTab === 'overview') {
-      fetchSnapshot()
-        .then(setSnapshot)
-        .catch(() => {});
-    }
-  }, [activeTab, currentUser, publicDocToken]);
 
   async function loadAgencyData() {
     setLoadingSnapshot(true);
@@ -132,23 +98,124 @@ export default function App() {
     }
   }
 
-  function handleAuthenticated(user: AppUser) {
+  useEffect(() => {
+    if (publicDocToken) {
+      setAuthInitializing(false);
+      return;
+    }
+
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      if (!active) return;
+      setAuthError(null);
+
+      if (!firebaseUser) {
+        setCurrentUser(null);
+        setUnverifiedEmail(null);
+        setSnapshot(null);
+        setSmsPrefill(null);
+        setAuthInitializing(false);
+        return;
+      }
+
+      setAuthInitializing(true);
+      try {
+        const result = await resolveAuthorizedUser(firebaseUser);
+        if (!active) return;
+
+        if (result.needsEmailVerification) {
+          setCurrentUser(null);
+          setSnapshot(null);
+          setSmsPrefill(null);
+          setUnverifiedEmail(result.unverifiedEmail || firebaseUser.email || null);
+          setAuthInitializing(false);
+          return;
+        }
+
+        if (!result.user) {
+          await logoutSession();
+          setCurrentUser(null);
+          setUnverifiedEmail(null);
+          setSnapshot(null);
+          setSmsPrefill(null);
+          setSessionNotice(
+            result.denialReason ||
+              'Access denied. This email is not authorized.'
+          );
+          setAuthInitializing(false);
+          return;
+        }
+
+        setSessionNotice(null);
+        setUnverifiedEmail(null);
+        setCurrentUser(result.user);
+        setAuthInitializing(false);
+        await ensureInitialAgencyDataSeeded(result.user.role);
+        if (active) {
+          await loadAgencyData();
+        }
+      } catch (err) {
+        if (!active) return;
+        setAuthError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to verify your Nexgrid Admin session.'
+        );
+        setAuthInitializing(false);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [publicDocToken]);
+
+  useEffect(() => {
+    if (!currentUser || publicDocToken) return;
+    if (activeTab === 'invoices' || activeTab === 'overview') {
+      fetchSnapshot()
+        .then(setSnapshot)
+        .catch(() => {});
+    }
+  }, [activeTab, currentUser, publicDocToken]);
+
+  async function handleRefreshVerification() {
+    const refreshed = await refreshAuthVerification();
+    if (!refreshed) {
+      setUnverifiedEmail(null);
+      return;
+    }
+    const result = await resolveAuthorizedUser(refreshed);
+    if (result.needsEmailVerification) {
+      setSessionNotice(
+        'Email is not verified yet. Click the link in your inbox, then try again.'
+      );
+      return;
+    }
+    if (!result.user) {
+      await logoutSession();
+      setUnverifiedEmail(null);
+      setSessionNotice(
+        result.denialReason || 'Access denied. This email is not authorized.'
+      );
+      return;
+    }
     setSessionNotice(null);
-    setCurrentUser(user);
-    setActiveTab('overview');
-    loadAuthStatus();
-    loadAgencyData();
+    setUnverifiedEmail(null);
+    setCurrentUser(result.user);
+    await ensureInitialAgencyDataSeeded(result.user.role);
+    await loadAgencyData();
   }
 
   async function handleSignOut() {
     await logoutSession();
-    setAuthToken(null);
     setSessionNotice(null);
+    setUnverifiedEmail(null);
     setCurrentUser(null);
     setSnapshot(null);
     setSmsPrefill(null);
     setActiveTab('overview');
-    loadAuthStatus();
   }
 
   function handleQuickSmsFromDomain(domain: DomainRecord) {
@@ -242,27 +309,7 @@ export default function App() {
     return <PublicDocumentView token={publicDocToken} />;
   }
 
-  if (authError && !authStatus) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-        <div className="max-w-md w-full rounded-xl border border-red-200 bg-white p-6 text-center">
-          <h1 className="text-base font-semibold text-slate-900">
-            Connection Error
-          </h1>
-          <p className="mt-1.5 text-sm text-red-700">{authError}</p>
-          <button
-            type="button"
-            onClick={loadAuthStatus}
-            className="mt-4 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"
-          >
-            Retry
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  if (!authStatus) {
+  if (authInitializing) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center">
         <p className="text-sm text-slate-500">
@@ -272,12 +319,34 @@ export default function App() {
     );
   }
 
+  if (authError && !currentUser) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="max-w-md w-full rounded-xl border border-red-200 bg-white p-6 text-center">
+          <h1 className="text-base font-semibold text-slate-900">
+            Connection Error
+          </h1>
+          <p className="mt-1.5 text-sm text-red-700">{authError}</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-4 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (!currentUser) {
     return (
       <AuthScreen
-        authStatus={authStatus}
-        onAuthenticated={handleAuthenticated}
         notice={sessionNotice}
+        onClearNotice={() => setSessionNotice(null)}
+        unverifiedEmail={unverifiedEmail}
+        onRefreshVerification={handleRefreshVerification}
+        onSignOutUnverified={handleSignOut}
       />
     );
   }
