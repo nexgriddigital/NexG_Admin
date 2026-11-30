@@ -1,0 +1,330 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  addOneYearToIsoDate,
+  buildDocumentShareUrl,
+  calculateDocumentTotals,
+  calculateDomainDaysRemaining,
+  calculateFinancialSummary,
+  calculatePaymentSummary,
+  computeInvoiceStatus,
+  computePaymentStatus,
+  formatMoney,
+  formatPaymentMethod,
+  generateNextDocumentNumber,
+  getDomainExpiryStatus,
+  getSmsSegmentInfo,
+  interpolateSmsTemplate,
+  normalizeSmsMsisdn,
+  parsePaymentMethod,
+  PAYMENT_METHOD_CHOICES,
+  validateCustomerInput,
+  validateDocumentInput,
+  validateDomainInput,
+  validateExpenseInput,
+  validatePaymentInput,
+} from './nexgridLogic';
+import type { Expense, Payment } from '../types';
+
+test('domain expiry calculations classify expired, critical, expiring_soon, and healthy', () => {
+  const ref = new Date('2026-11-29T12:00:00Z');
+  assert.equal(calculateDomainDaysRemaining('2026-11-25', ref), -4);
+  assert.equal(getDomainExpiryStatus(-4), 'expired');
+
+  assert.equal(calculateDomainDaysRemaining('2026-12-04', ref), 5);
+  assert.equal(getDomainExpiryStatus(5), 'critical');
+
+  assert.equal(calculateDomainDaysRemaining('2026-12-20', ref), 21);
+  assert.equal(getDomainExpiryStatus(21), 'expiring_soon');
+
+  assert.equal(calculateDomainDaysRemaining('2027-04-01', ref), 123);
+  assert.equal(getDomainExpiryStatus(123), 'healthy');
+});
+
+test('addOneYearToIsoDate advances ISO date by 1 year cleanly', () => {
+  assert.equal(addOneYearToIsoDate('2026-12-05'), '2027-12-05');
+});
+
+test('computePaymentStatus distinguishes paid, partial, pending, and overdue', () => {
+  const ref = new Date('2026-11-29T12:00:00Z');
+  assert.equal(computePaymentStatus(1000, 1000, '2026-11-01', ref), 'paid');
+  assert.equal(computePaymentStatus(1000, 400, '2026-12-15', ref), 'partial');
+  assert.equal(computePaymentStatus(1000, 0, '2026-12-15', ref), 'pending');
+  assert.equal(computePaymentStatus(1000, 300, '2026-11-15', ref), 'overdue');
+});
+
+test('financial summary calculates gross revenue, CoGS, net profit, owners drawings, and retained cash', () => {
+  const payments: Payment[] = [
+    {
+      id: 1,
+      customerId: 1,
+      projectTitle: 'Web Portal',
+      contractAmount: 2500,
+      paidAmount: 2500,
+      dueDate: '2026-11-01',
+      paidDate: '2026-11-01',
+      method: 'Bank Transfer',
+      reference: 'TX-1',
+      notes: '',
+      status: 'paid',
+      createdAt: '2026-11-01',
+    },
+    {
+      id: 2,
+      customerId: 2,
+      projectTitle: 'E-Commerce Site',
+      contractAmount: 1500,
+      paidAmount: 600,
+      dueDate: '2026-12-10',
+      paidDate: '2026-11-20',
+      method: 'Mobile Money',
+      reference: 'TX-2',
+      notes: '',
+      status: 'partial',
+      createdAt: '2026-11-20',
+    },
+  ];
+
+  const expenses: Expense[] = [
+    {
+      id: 1,
+      category: 'cogs',
+      title: 'Cloud Hosting & Domain Bulk',
+      amount: 450,
+      expenseDate: '2026-11-05',
+      vendorOrRecipient: 'Cloudflare / DigitalOcean',
+      projectRef: 'Web Portal',
+      notes: '',
+      createdAt: '2026-11-05',
+    },
+    {
+      id: 2,
+      category: 'drawings',
+      title: 'Monthly Owner Draw',
+      amount: 900,
+      expenseDate: '2026-11-25',
+      vendorOrRecipient: 'Amanueal Getahun',
+      projectRef: '',
+      notes: '',
+      createdAt: '2026-11-25',
+    },
+  ];
+
+  const paySummary = calculatePaymentSummary(payments);
+  assert.equal(paySummary.totalContracted, 4000);
+  assert.equal(paySummary.totalCollected, 3100);
+  assert.equal(paySummary.totalOutstanding, 900);
+
+  const fin = calculateFinancialSummary(payments, expenses);
+  assert.equal(fin.grossRevenue, 3100);
+  assert.equal(fin.totalCogs, 450);
+  assert.equal(fin.netAgencyProfit, 2650);
+  assert.equal(fin.ownersDrawings, 900);
+  assert.equal(fin.retainedCashBalance, 1750);
+});
+
+test('SMS template interpolation populates all 5 requested categories', () => {
+  const expiryMsg = interpolateSmsTemplate('expiry_reminder', {
+    customerName: 'Dawit Bekele',
+    domain: 'bekelearch.com',
+    expiryDate: '2026-12-06',
+    renewalFee: 25,
+  });
+  assert.match(expiryMsg, /Dawit Bekele/);
+  assert.match(expiryMsg, /bekelearch\.com/);
+  assert.match(expiryMsg, /ETB 25\.00/);
+
+  const confirmMsg = interpolateSmsTemplate('payment_confirmation', {
+    customerName: 'Sara Tadesse',
+    amountPaid: 800,
+    amountDue: 400,
+    projectName: 'Clinic Booking Web App',
+  });
+  assert.match(confirmMsg, /ETB 800\.00/);
+  assert.match(confirmMsg, /ETB 400\.00/);
+  assert.match(confirmMsg, /Clinic Booking Web App/);
+
+  const reminderMsg = interpolateSmsTemplate('payment_reminder', {
+    customerName: 'Meron',
+    amountDue: 500,
+    projectName: 'Logistics Site',
+    dueDate: '2026-12-01',
+  });
+  assert.match(reminderMsg, /ETB 500\.00/);
+
+  const projMsg = interpolateSmsTemplate('project_update', {
+    customerName: 'Meron',
+    projectName: 'Logistics Site',
+    customNote: 'Staging link deployed for review',
+  });
+  assert.match(projMsg, /Staging link deployed for review/);
+
+  const informMsg = interpolateSmsTemplate('update_inform', {
+    customerName: 'Meron',
+    customNote: 'Scheduled server maintenance Sunday 2am',
+  });
+  assert.match(informMsg, /Scheduled server maintenance Sunday 2am/);
+
+  const fallbackDomainMsg = interpolateSmsTemplate('expiry_reminder', {
+    customerName: 'Berekhet',
+  });
+  assert.doesNotMatch(fallbackDomainMsg, /your domain your domain/i);
+  assert.match(fallbackDomainMsg, /your registered domain/);
+  assert.doesNotMatch(fallbackDomainMsg, /ETB 0\.00/);
+
+  for (const msg of [
+    expiryMsg,
+    confirmMsg,
+    reminderMsg,
+    projMsg,
+    informMsg,
+    fallbackDomainMsg,
+  ]) {
+    assert.equal(
+      getSmsSegmentInfo(msg).segments,
+      1,
+      `Expected single SMS segment (<=160 chars) for: ${msg} (${msg.length} chars)`
+    );
+  }
+});
+
+test('getSmsSegmentInfo calculates GSM-7 and Unicode SMS segments accurately', () => {
+  const shortGsm = getSmsSegmentInfo('Hello client, single SMS reminder.');
+  assert.equal(shortGsm.encoding, 'GSM-7');
+  assert.equal(shortGsm.segments, 1);
+
+  const twoPartGsm = getSmsSegmentInfo('a'.repeat(161));
+  assert.equal(twoPartGsm.encoding, 'GSM-7');
+  assert.equal(twoPartGsm.segments, 2);
+
+  const shortUnicode = getSmsSegmentInfo('ሰላም ደንበኛ');
+  assert.equal(shortUnicode.encoding, 'Unicode');
+  assert.equal(shortUnicode.maxSingleChars, 70);
+  assert.equal(shortUnicode.segments, 1);
+});
+
+test('input validators catch empty or invalid required fields', () => {
+  assert.ok(validateCustomerInput({ name: '', phone: '0911', address: 'Addis' }));
+  assert.equal(validateCustomerInput({ name: 'Abebe', phone: '+251911000000', address: 'Bole' }), null);
+  assert.ok(validatePaymentInput({ customerId: 0, projectTitle: 'Site', contractAmount: 100, paidAmount: 0 }));
+  assert.ok(validateDomainInput({ customerId: 1, domainName: 'invalid', expiryDate: '2026-12-01' }));
+  assert.ok(validateExpenseInput({ title: 'Hosting', amount: -5, expenseDate: '2026-11-29' }));
+});
+
+test('normalizeSmsMsisdn converts Ethiopian phone numbers to 251... format', () => {
+  assert.equal(normalizeSmsMsisdn('+251911245890'), '251911245890');
+  assert.equal(normalizeSmsMsisdn('0911245890'), '251911245890');
+  assert.equal(normalizeSmsMsisdn('0712345678'), '251712345678');
+  assert.equal(normalizeSmsMsisdn('251 911 245 890'), '251911245890');
+});
+
+test('formatMoney formats Ethiopian Birr (ETB) cleanly', () => {
+  assert.equal(formatMoney(1800), 'ETB 1,800.00');
+  assert.equal(formatMoney(0), 'ETB 0.00');
+  assert.equal(formatMoney(-450.5), '-ETB 450.50');
+  assert.equal(formatMoney(Number.NaN), 'ETB 0.00');
+});
+
+test('document totals, invoice status, numbering, and validation work accurately', () => {
+  const totals = calculateDocumentTotals(
+    [
+      { description: 'Custom Web Design & Build', quantity: 1, unitPrice: 25000 },
+      { description: 'Domain & Annual Hosting', quantity: 2, unitPrice: 1500 },
+    ],
+    1000,
+    15
+  );
+  assert.equal(totals.subtotal, 28000);
+  assert.equal(totals.discount, 1000);
+  assert.equal(totals.taxableAmount, 27000);
+  assert.equal(totals.taxAmount, 4050);
+  assert.equal(totals.total, 31050);
+
+  const ref = new Date('2026-11-29T12:00:00Z');
+  assert.equal(computeInvoiceStatus('draft', 5000, 0, '2026-11-01', ref), 'draft');
+  assert.equal(computeInvoiceStatus('sent', 5000, 5000, '2026-12-10', ref), 'paid');
+  assert.equal(computeInvoiceStatus('sent', 5000, 2000, '2026-12-10', ref), 'partial');
+  assert.equal(computeInvoiceStatus('sent', 5000, 2000, '2026-11-10', ref), 'overdue');
+
+  const nextQuote = generateNextDocumentNumber(
+    'quote',
+    [
+      { docType: 'quote', docNumber: 'QT-2026-001' },
+      { docType: 'quote', docNumber: 'QT-2026-004' },
+      { docType: 'invoice', docNumber: 'INV-2026-009' },
+    ],
+    2026
+  );
+  assert.equal(nextQuote, 'QT-2026-005');
+
+  assert.ok(
+    validateDocumentInput({
+      customerId: 1,
+      title: 'Web Portal',
+      docNumber: 'INV-2026-001',
+      issueDate: '2026-11-29',
+      items: [],
+      discountAmount: 0,
+      taxRate: 0,
+      paidAmount: 0,
+    })
+  );
+  assert.equal(
+    validateDocumentInput({
+      customerId: 1,
+      title: 'Web Portal',
+      docNumber: 'INV-2026-001',
+      issueDate: '2026-11-29',
+      items: [{ description: 'Frontend build', quantity: 1, unitPrice: 12000 }],
+      discountAmount: 0,
+      taxRate: 0,
+      paidAmount: 0,
+    }),
+    null
+  );
+
+  const shareUrl = buildDocumentShareUrl('tok_Abc123xyz', 'https://nexgrid.example.com/');
+  assert.equal(shareUrl, 'https://nexgrid.example.com/?doc=tok_Abc123xyz');
+
+  const smsWithLink = interpolateSmsTemplate('update_inform', {
+    customerName: 'Michael',
+    customNote: 'Quote QT-2026-005 (ETB 12,000.00) is ready.',
+    documentLink: shareUrl,
+    documentLinkLabel: 'View & Accept',
+  });
+  assert.match(smsWithLink, /View & Accept: https:\/\/nexgrid\.example\.com\/\?doc=tok_Abc123xyz/);
+});
+
+test('payment method choices, formatting, and round-trip parsing work cleanly', () => {
+  assert.deepEqual(
+    [...PAYMENT_METHOD_CHOICES],
+    ['Cash', 'Bank Transfer', 'Cheque', 'Telebirr']
+  );
+
+  const formattedBank = formatPaymentMethod(
+    'Bank Transfer',
+    'Commercial Bank of Ethiopia',
+    '1000123456789'
+  );
+  assert.equal(
+    formattedBank,
+    'Bank Transfer — Commercial Bank of Ethiopia (1000123456789)'
+  );
+  assert.deepEqual(parsePaymentMethod(formattedBank), {
+    method: 'Bank Transfer',
+    bankName: 'Commercial Bank of Ethiopia',
+    bankAccount: '1000123456789',
+  });
+
+  assert.equal(formatPaymentMethod('Telebirr', 'Ignored', 'Ignored'), 'Telebirr');
+  assert.deepEqual(parsePaymentMethod('Cheque'), {
+    method: 'Cheque',
+    bankName: '',
+    bankAccount: '',
+  });
+  assert.deepEqual(parsePaymentMethod('Mobile Banking'), {
+    method: 'Telebirr',
+    bankName: '',
+    bankAccount: '',
+  });
+});

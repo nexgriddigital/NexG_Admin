@@ -1,0 +1,8 @@
+{
+  "name": "Nexgrid Admin System",
+  "description": "Operations console for Nexgrid Digital Solutions: customer directory, payment tracking, domain expiry alerts, SMS center, and CoGS/drawings expense ledger.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
