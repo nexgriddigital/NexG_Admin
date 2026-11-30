@@ -1,8 +1,44 @@
-import React, { useState } from 'react';
-import { AlertTriangle, KeyRound, RotateCcw, Trash2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  KeyRound,
+  MailCheck,
+  RotateCcw,
+  Trash2,
+} from 'lucide-react';
 import type { AgencySnapshot, AppUser } from '../types';
-import { changeOwnPassword, resetAgencyData } from '../api/client';
+import {
+  changeOwnPassword,
+  fetchActivationOtpConfig,
+  resetAgencyData,
+  saveActivationOtpConfig,
+  testActivationOtpRelay,
+} from '../api/client';
+import {
+  GOOGLE_APPS_SCRIPT_OTP_TEMPLATE,
+  MASTER_OTP_EMAIL,
+} from '../utils/masterOtpLogic';
 import { Modal } from './Modal';
+
+function formatReadableError(err: unknown, fallback: string): string {
+  if (!(err instanceof Error) || !err.message) return fallback;
+  try {
+    const parsed = JSON.parse(err.message) as {
+      error?: string;
+      path?: string;
+    };
+    if (parsed && typeof parsed.error === 'string') {
+      return parsed.path
+        ? `${parsed.error} (${parsed.path})`
+        : parsed.error;
+    }
+  } catch {
+    // Plain error message
+  }
+  return err.message;
+}
 
 interface SettingsViewProps {
   currentUser: AppUser;
@@ -29,6 +65,30 @@ export function SettingsView({
   const [resetting, setResetting] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
   const [resetSuccess, setResetSuccess] = useState<string | null>(null);
+
+  const [otpRelayUrl, setOtpRelayUrl] = useState('');
+  const [otpEnabled, setOtpEnabled] = useState(false);
+  const [otpSaving, setOtpSaving] = useState(false);
+  const [otpTesting, setOtpTesting] = useState(false);
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [otpSuccess, setOtpSuccess] = useState<string | null>(null);
+  const [showScriptGuide, setShowScriptGuide] = useState(false);
+  const [copiedScript, setCopiedScript] = useState(false);
+
+  useEffect(() => {
+    if (currentUser.role !== 'master') return;
+    let active = true;
+    fetchActivationOtpConfig()
+      .then((cfg) => {
+        if (!active) return;
+        setOtpRelayUrl(cfg.relayUrl);
+        setOtpEnabled(cfg.configured);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [currentUser.role]);
 
   async function handleChangePassword(e: React.FormEvent) {
     e.preventDefault();
@@ -102,10 +162,64 @@ export function SettingsView({
       setConfirmText('');
     } catch (err) {
       setResetError(
-        err instanceof Error ? err.message : 'Unable to reset agency data.'
+        formatReadableError(err, 'Unable to reset agency data.')
       );
     } finally {
       setResetting(false);
+    }
+  }
+
+  async function handleSaveOtpConfig(e: React.FormEvent) {
+    e.preventDefault();
+    setOtpError(null);
+    setOtpSuccess(null);
+    setOtpSaving(true);
+    try {
+      const saved = await saveActivationOtpConfig(
+        otpRelayUrl,
+        Boolean(otpRelayUrl.trim())
+      );
+      setOtpRelayUrl(saved.relayUrl);
+      setOtpEnabled(saved.configured);
+      setOtpSuccess(
+        saved.configured
+          ? `Master Email OTP relay saved. Activation OTPs will be sent to ${MASTER_OTP_EMAIL}.`
+          : 'OTP relay URL cleared.'
+      );
+    } catch (err) {
+      setOtpError(
+        formatReadableError(err, 'Unable to save Master OTP relay URL.')
+      );
+    } finally {
+      setOtpSaving(false);
+    }
+  }
+
+  async function handleTestOtpRelay() {
+    setOtpError(null);
+    setOtpSuccess(null);
+    setOtpTesting(true);
+    try {
+      const res = await testActivationOtpRelay(otpRelayUrl);
+      setOtpSuccess(
+        `Relay responded cleanly and targets Master Email ${res.masterEmail}. Click Save OTP Relay if not saved yet.`
+      );
+    } catch (err) {
+      setOtpError(
+        formatReadableError(err, 'Unable to reach the Apps Script URL.')
+      );
+    } finally {
+      setOtpTesting(false);
+    }
+  }
+
+  async function handleCopyScript() {
+    try {
+      await navigator.clipboard.writeText(GOOGLE_APPS_SCRIPT_OTP_TEMPLATE);
+      setCopiedScript(true);
+      setTimeout(() => setCopiedScript(false), 2500);
+    } catch {
+      setOtpError('Could not copy automatically — select the script text and copy manually.');
     }
   }
 
@@ -287,6 +401,153 @@ export function SettingsView({
         </form>
       </section>
 
+      {/* Master Email Activation OTP Delivery */}
+      {currentUser.role === 'master' && (
+        <section className="rounded-xl border border-slate-200 bg-white p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
+            <div className="flex items-center gap-2">
+              <MailCheck className="h-4 w-4 text-blue-700 shrink-0" />
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Account Activation OTP Delivery ({MASTER_OTP_EMAIL})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Requires a 6-digit OTP sent to {MASTER_OTP_EMAIL} before
+                  anyone can activate an account on the sign-in page.
+                </p>
+              </div>
+            </div>
+            <span
+              className={`rounded-md px-2.5 py-1 text-xs font-semibold ${
+                otpEnabled
+                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                  : 'bg-amber-50 text-amber-800 border border-amber-200'
+              }`}
+            >
+              {otpEnabled ? 'Active' : 'Setup Needed'}
+            </span>
+          </div>
+
+          <form onSubmit={handleSaveOtpConfig} className="mt-4 space-y-4">
+            <div>
+              <label
+                htmlFor="settings-otp-relay-url"
+                className="block text-sm font-medium text-slate-700 mb-1"
+              >
+                Google Apps Script Web App URL (100% Free Forever)
+              </label>
+              <input
+                id="settings-otp-relay-url"
+                type="url"
+                value={otpRelayUrl}
+                onChange={(e) => setOtpRelayUrl(e.target.value)}
+                placeholder="https://script.google.com/macros/s/.../exec"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+              />
+              <p className="mt-1 text-xs text-slate-500">
+                Runs inside your {MASTER_OTP_EMAIL} Google account so OTP codes
+                are generated server-side and emailed only to {MASTER_OTP_EMAIL}.
+              </p>
+            </div>
+
+            {otpError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 break-words [overflow-wrap:anywhere]"
+              >
+                {otpError}
+              </div>
+            )}
+
+            {otpSuccess && (
+              <div
+                role="status"
+                className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 break-words [overflow-wrap:anywhere]"
+              >
+                {otpSuccess}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="submit"
+                disabled={otpSaving}
+                className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60 transition-colors"
+              >
+                {otpSaving ? 'Saving...' : 'Save OTP Relay'}
+              </button>
+              <button
+                type="button"
+                onClick={handleTestOtpRelay}
+                disabled={otpTesting || !otpRelayUrl.trim()}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors"
+              >
+                {otpTesting ? 'Testing...' : 'Test Connection'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowScriptGuide((v) => !v)}
+                className="text-xs font-semibold text-blue-700 hover:text-blue-800"
+              >
+                {showScriptGuide
+                  ? 'Hide Setup Guide'
+                  : 'How to create the free Google Apps Script (1 min)'}
+              </button>
+            </div>
+          </form>
+
+          {showScriptGuide && (
+            <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3 text-xs text-slate-700">
+              <ol className="list-decimal list-inside space-y-1.5 leading-relaxed">
+                <li>
+                  Signed in as <span className="font-mono font-semibold">{MASTER_OTP_EMAIL}</span>, open{' '}
+                  <span className="font-mono font-semibold">script.google.com</span> and click{' '}
+                  <span className="font-semibold">New project</span>.
+                </li>
+                <li>
+                  Replace the default code with the script below and save.
+                </li>
+                <li>
+                  Click <span className="font-semibold">Deploy → New deployment → Web app</span>, set{' '}
+                  <span className="font-semibold">Execute as: Me</span> and{' '}
+                  <span className="font-semibold">Who has access: Anyone</span>, and authorize email permission.
+                </li>
+                <li>
+                  Copy the Web App URL ending in <span className="font-mono">/exec</span>, paste it above, and click{' '}
+                  <span className="font-semibold">Save OTP Relay</span>.
+                </li>
+              </ol>
+
+              <div className="flex items-center justify-between pt-1">
+                <span className="font-semibold text-slate-900">
+                  Apps Script Code (Code.gs)
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyScript}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  {copiedScript ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-700" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>Copy Script</span>
+                    </>
+                  )}
+                </button>
+              </div>
+              <pre className="max-h-56 overflow-auto rounded-lg border border-slate-200 bg-white p-3 font-mono text-[11px] leading-relaxed text-slate-800">
+                {GOOGLE_APPS_SCRIPT_OTP_TEMPLATE}
+              </pre>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Data Reset Section */}
       <section className="rounded-xl border border-slate-200 bg-white p-6">
         <div className="flex items-center gap-2 border-b border-slate-200 pb-4">
@@ -400,7 +661,7 @@ export function SettingsView({
           {resetError && (
             <div
               role="alert"
-              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 break-words [overflow-wrap:anywhere]"
             >
               {resetError}
             </div>

@@ -64,6 +64,13 @@ import {
   validateExpenseInput,
   validatePaymentInput,
 } from '../utils/nexgridLogic';
+import {
+  isValidAppsScriptWebhookUrl,
+  isValidEmailAddress,
+  MASTER_OTP_EMAIL,
+  normalizeActivationEmail,
+  validateOtpCode,
+} from '../utils/masterOtpLogic';
 
 export const MASTER_NAME = 'Amanueal Getahun';
 export const PRIMARY_MASTER_EMAIL = 'nexgriddigital@gmail.com';
@@ -228,18 +235,220 @@ export async function loginWithEmailPassword(
   return credential.user;
 }
 
+export interface ActivationOtpConfig {
+  configured: boolean;
+  relayUrl: string;
+  masterEmail: string;
+}
+
+async function callOtpRelay(
+  relayUrl: string,
+  payload: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  if (!isValidAppsScriptWebhookUrl(relayUrl)) {
+    throw new Error(
+      'Master Email OTP delivery is not configured yet. Ask the Master Admin to set up the free Google Apps Script relay in Settings.'
+    );
+  }
+  const response = await fetch(relayUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(
+      `Master OTP service returned HTTP ${response.status}. Check the Apps Script deployment in Settings.`
+    );
+  }
+  const data = (await response.json().catch(() => null)) as Record<
+    string,
+    unknown
+  > | null;
+  if (!data || data.ok !== true) {
+    throw new Error(
+      typeof data?.error === 'string' && data.error
+        ? data.error
+        : 'Master OTP verification failed.'
+    );
+  }
+  return data;
+}
+
+export async function fetchActivationOtpConfig(): Promise<ActivationOtpConfig> {
+  const envFallback =
+    typeof import.meta !== 'undefined' &&
+    typeof import.meta.env?.VITE_MASTER_OTP_WEBHOOK_URL === 'string'
+      ? import.meta.env.VITE_MASTER_OTP_WEBHOOK_URL.trim()
+      : '';
+
+  try {
+    const snap = await getDoc(doc(db, 'meta', 'otpConfig'));
+    if (snap.exists()) {
+      const data = snap.data();
+      const relayUrl = clip(String(data.relayUrl || ''), 500);
+      const enabled =
+        Boolean(data.enabled) && isValidAppsScriptWebhookUrl(relayUrl);
+      if (enabled) {
+        return {
+          configured: true,
+          relayUrl,
+          masterEmail: MASTER_OTP_EMAIL,
+        };
+      }
+    }
+  } catch {
+    // Fall back to optional Vite env relay URL if Firestore config hasn't been created yet.
+  }
+
+  return {
+    configured: isValidAppsScriptWebhookUrl(envFallback),
+    relayUrl: isValidAppsScriptWebhookUrl(envFallback) ? envFallback : '',
+    masterEmail: MASTER_OTP_EMAIL,
+  };
+}
+
+export async function saveActivationOtpConfig(
+  relayUrl: string,
+  enabled: boolean
+): Promise<ActivationOtpConfig> {
+  const cleanUrl = clip(relayUrl, 500);
+  if (cleanUrl && !isValidAppsScriptWebhookUrl(cleanUrl)) {
+    throw new Error(
+      'Enter a valid Google Apps Script Web App URL ending in /exec (https://script.google.com/macros/s/.../exec).'
+    );
+  }
+  const effectiveEnabled = Boolean(enabled && cleanUrl);
+
+  const otpRef = doc(db, 'meta', 'otpConfig');
+  const path = 'meta/otpConfig';
+  try {
+    const existing = await getDoc(otpRef);
+    if (existing.exists()) {
+      await updateDoc(otpRef, {
+        enabled: effectiveEnabled,
+        relayUrl: cleanUrl,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(otpRef, {
+        enabled: effectiveEnabled,
+        relayUrl: cleanUrl,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+
+  return {
+    configured: effectiveEnabled,
+    relayUrl: cleanUrl,
+    masterEmail: MASTER_OTP_EMAIL,
+  };
+}
+
+export async function testActivationOtpRelay(
+  relayUrl: string
+): Promise<{ masterEmail: string }> {
+  const cleanUrl = clip(relayUrl, 500);
+  if (!isValidAppsScriptWebhookUrl(cleanUrl)) {
+    throw new Error(
+      'Enter a valid Google Apps Script Web App URL ending in /exec.'
+    );
+  }
+  const res = await callOtpRelay(cleanUrl, { action: 'ping' });
+  return {
+    masterEmail:
+      typeof res.masterEmail === 'string' && res.masterEmail
+        ? res.masterEmail
+        : MASTER_OTP_EMAIL,
+  };
+}
+
+export async function requestActivationOtp(
+  email: string,
+  name?: string
+): Promise<{ sentTo: string; expiresInSeconds: number }> {
+  const cleanEmail = normalizeActivationEmail(email);
+  if (!isValidEmailAddress(cleanEmail)) {
+    throw new Error('Enter a valid email address.');
+  }
+
+  const config = await fetchActivationOtpConfig();
+  if (!config.configured || !config.relayUrl) {
+    throw new Error(
+      `Master Email OTP (${MASTER_OTP_EMAIL}) is not configured yet. Ask the Master Admin to connect the Google Apps Script OTP relay in Settings.`
+    );
+  }
+
+  const res = await callOtpRelay(config.relayUrl, {
+    action: 'request_otp',
+    email: cleanEmail,
+    name: clip(name, 120),
+  });
+
+  return {
+    sentTo:
+      typeof res.sentTo === 'string' && res.sentTo
+        ? res.sentTo
+        : MASTER_OTP_EMAIL,
+    expiresInSeconds:
+      typeof res.expiresInSeconds === 'number' ? res.expiresInSeconds : 600,
+  };
+}
+
+export async function verifyActivationOtp(
+  email: string,
+  otp: string
+): Promise<void> {
+  const cleanEmail = normalizeActivationEmail(email);
+  const cleanOtp = otp.trim();
+  if (!isValidEmailAddress(cleanEmail)) {
+    throw new Error('Enter a valid email address.');
+  }
+  if (!validateOtpCode(cleanOtp)) {
+    throw new Error(
+      `Enter the 6-digit OTP sent to ${MASTER_OTP_EMAIL}.`
+    );
+  }
+
+  const config = await fetchActivationOtpConfig();
+  if (!config.configured || !config.relayUrl) {
+    throw new Error(
+      `Master Email OTP (${MASTER_OTP_EMAIL}) is not configured yet. Ask the Master Admin to connect the Google Apps Script OTP relay in Settings.`
+    );
+  }
+
+  const res = await callOtpRelay(config.relayUrl, {
+    action: 'verify_otp',
+    email: cleanEmail,
+    otp: cleanOtp,
+  });
+
+  if (res.verified !== true) {
+    throw new Error('Invalid or expired OTP.');
+  }
+}
+
 export async function activateAccountWithEmailPassword(
   email: string,
   password: string,
+  otp: string,
   name?: string
 ): Promise<FirebaseUser> {
-  const cleanEmail = email.trim().toLowerCase();
-  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+  const cleanEmail = normalizeActivationEmail(email);
+  if (!isValidEmailAddress(cleanEmail)) {
     throw new Error('Enter a valid email address.');
+  }
+  if (!validateOtpCode(otp)) {
+    throw new Error(`Enter the 6-digit OTP sent to ${MASTER_OTP_EMAIL}.`);
   }
   if (password.length < 8) {
     throw new Error('Password must be at least 8 characters.');
   }
+
+  await verifyActivationOtp(cleanEmail, otp);
 
   const credential = await createUserWithEmailAndPassword(
     auth,
@@ -381,7 +590,7 @@ export async function resolveAuthorizedUser(
   }
 }
 
-async function seedDemoRecordsBatch(): Promise<void> {
+async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> {
   const year = new Date().getUTCFullYear();
   const batch = writeBatch(db);
 
@@ -828,11 +1037,19 @@ async function seedDemoRecordsBatch(): Promise<void> {
     });
   }
 
-  batch.set(doc(db, 'meta', 'config'), {
-    demoSeeded: true,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
+  const metaRef = doc(db, 'meta', 'config');
+  if (metaExists) {
+    batch.update(metaRef, {
+      demoSeeded: true,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(metaRef, {
+      demoSeeded: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
 
   try {
     await batch.commit();
@@ -853,7 +1070,7 @@ export async function ensureInitialAgencyDataSeeded(
     }
     const custSnap = await getDocs(collection(db, 'customers'));
     if (custSnap.empty) {
-      await seedDemoRecordsBatch();
+      await seedDemoRecordsBatch(false);
     } else {
       await setDoc(metaRef, {
         demoSeeded: true,
@@ -1819,9 +2036,12 @@ export async function resetAgencyData(
       'payments',
       'customers',
     ];
-    const snaps = await Promise.all(
-      collectionsToClear.map((colName) => getDocs(collection(db, colName)))
-    );
+    const [snaps, metaSnap] = await Promise.all([
+      Promise.all(
+        collectionsToClear.map((colName) => getDocs(collection(db, colName)))
+      ),
+      getDoc(doc(db, 'meta', 'config')),
+    ]);
 
     const allRefs = snaps.flatMap((s) => s.docs.map((d) => d.ref));
     for (let i = 0; i < allRefs.length; i += 400) {
@@ -1832,8 +2052,14 @@ export async function resetAgencyData(
       await batch.commit();
     }
 
+    const metaExists = metaSnap.exists();
     if (mode === 'restore_demo') {
-      await seedDemoRecordsBatch();
+      await seedDemoRecordsBatch(metaExists);
+    } else if (metaExists) {
+      await updateDoc(doc(db, 'meta', 'config'), {
+        demoSeeded: true,
+        updatedAt: serverTimestamp(),
+      });
     } else {
       await setDoc(doc(db, 'meta', 'config'), {
         demoSeeded: true,

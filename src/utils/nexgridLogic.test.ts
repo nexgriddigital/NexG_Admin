@@ -25,6 +25,14 @@ import {
   validateExpenseInput,
   validatePaymentInput,
 } from './nexgridLogic';
+import {
+  GOOGLE_APPS_SCRIPT_OTP_TEMPLATE,
+  isValidAppsScriptWebhookUrl,
+  isValidEmailAddress,
+  MASTER_OTP_EMAIL,
+  normalizeActivationEmail,
+  validateOtpCode,
+} from './masterOtpLogic';
 import type { Expense, Payment } from '../types';
 
 test('domain expiry calculations classify expired, critical, expiring_soon, and healthy', () => {
@@ -344,4 +352,47 @@ test('emailToDocId encodes emails deterministically matching Firestore rule esca
     emailToDocId('a_dot_b@nexgrid.lol')
   );
 });
+
+test('masterOtpLogic validates Apps Script webhook URLs, 6-digit OTPs, and targets Master Email', () => {
+  assert.equal(MASTER_OTP_EMAIL, 'nexgriddigital@gmail.com');
+  assert.match(GOOGLE_APPS_SCRIPT_OTP_TEMPLATE, /nexgriddigital@gmail\.com/);
+
+  assert.equal(
+    isValidAppsScriptWebhookUrl(
+      'https://script.google.com/macros/s/AKfycbx123_Abc-XYZ/exec'
+    ),
+    true
+  );
+  assert.equal(
+    isValidAppsScriptWebhookUrl(
+      'https://script.google.com/a/macros/nexgrid.lol/macros/s/AKfycbx123/exec'
+    ),
+    true
+  );
+  assert.equal(
+    isValidAppsScriptWebhookUrl('https://evil.example.com/macros/s/abc/exec'),
+    false
+  );
+  assert.equal(
+    isValidAppsScriptWebhookUrl('http://script.google.com/macros/s/abc/exec'),
+    false
+  );
+  assert.equal(
+    isValidAppsScriptWebhookUrl('https://script.google.com/macros/s/abc/dev'),
+    false
+  );
+
+  assert.equal(validateOtpCode('482910'), true);
+  assert.equal(validateOtpCode(' 009123 '), true);
+  assert.equal(validateOtpCode('12345'), false);
+  assert.equal(validateOtpCode('12345a'), false);
+
+  assert.equal(
+    normalizeActivationEmail('  User@Nexgrid.Lol '),
+    'user@nexgrid.lol'
+  );
+  assert.equal(isValidEmailAddress('user@nexgrid.lol'), true);
+  assert.equal(isValidEmailAddress('bad-email'), false);
+});
+
 

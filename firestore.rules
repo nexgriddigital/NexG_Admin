@@ -239,6 +239,19 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidMetaOtpConfig(data) {
+      return data.keys().hasAll(['enabled', 'relayUrl', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['enabled', 'relayUrl', 'createdAt', 'updatedAt'])
+        && data.enabled is bool
+        && data.relayUrl is string && data.relayUrl.size() <= 500
+        && (
+          data.relayUrl == '' ||
+          data.relayUrl.matches('^https://script\\.google\\.com/(a/macros/[^/]+/)?macros/s/[A-Za-z0-9_\\-]+/exec$')
+        )
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Team Users (Master-only provisioning; self-get allowed for verified staff login check)
     match /teamUsers/{userKey} {
       allow get: if isValidId(userKey) && (
@@ -442,15 +455,31 @@ service cloud.firestore {
       allow delete: if isValidPublicToken(publicToken) && isTeamMember();
     }
 
+    // Publicly gettable non-PII Master Email OTP Relay config (Master Admin writes only)
+    match /meta/otpConfig {
+      allow get: if true;
+      allow create: if isValidMetaOtpConfig(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isMasterAdmin();
+      allow update: if isValidMetaOtpConfig(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'relayUrl', 'updatedAt'])
+        && isMasterAdmin();
+    }
+
     // Workspace Initialization Config (Master Admin writes; team reads)
     match /meta/{metaId} {
-      allow get: if isValidId(metaId) && isTeamMember();
+      allow get: if isValidId(metaId) && metaId != 'otpConfig' && isTeamMember();
       allow create: if isValidId(metaId)
+        && metaId != 'otpConfig'
         && isValidMetaConfig(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && isMasterAdmin();
       allow update: if isValidId(metaId)
+        && metaId != 'otpConfig'
         && isValidMetaConfig(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time

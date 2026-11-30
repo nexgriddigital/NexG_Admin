@@ -298,6 +298,22 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["demoSeeded", "createdAt", "updatedAt"]
+    },
+    "MetaOtpConfig": {
+      "title": "MetaOtpConfig",
+      "description": "Non-PII configuration pointing to the Master Email Apps Script OTP relay.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "relayUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^(|https://script\\.google\\.com/(a/macros/[^/]+/)?macros/s/[A-Za-z0-9_\\-]+/exec)$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enabled", "relayUrl", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -336,6 +352,10 @@
     "/meta/{metaId}": {
       "schema": { "$ref": "#/entities/MetaConfig" },
       "description": "Workspace initialization configuration."
+    },
+    "/meta/otpConfig": {
+      "schema": { "$ref": "#/entities/MetaOtpConfig" },
+      "description": "Publicly gettable non-PII Master Email OTP relay configuration."
     }
   }
 }

@@ -1,12 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { KeyRound, Lock, MailCheck, ShieldCheck } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
   activateAccountWithEmailPassword,
+  fetchActivationOtpConfig,
   loginWithEmailPassword,
+  requestActivationOtp,
   resendVerificationEmail,
   sendPasswordReset,
 } from '../api/client';
+import { MASTER_OTP_EMAIL, validateOtpCode } from '../utils/masterOtpLogic';
 
 type AuthMode = 'login' | 'activate' | 'forgot';
 
@@ -59,17 +62,66 @@ export function AuthScreen({
   const [mode, setMode] = useState<AuthMode>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [otp, setOtp] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpConfigured, setOtpConfigured] = useState<boolean | null>(null);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  useEffect(() => {
+    if (mode !== 'activate') return;
+    let mounted = true;
+    fetchActivationOtpConfig()
+      .then((cfg) => {
+        if (mounted) setOtpConfigured(cfg.configured);
+      })
+      .catch(() => {
+        if (mounted) setOtpConfigured(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [mode]);
+
   function switchMode(nextMode: AuthMode) {
     setMode(nextMode);
+    setOtp('');
+    setOtpSent(false);
+    setPassword('');
+    setConfirmPassword('');
     setError(null);
     setStatusMessage(null);
     onClearNotice?.();
+  }
+
+  async function handleRequestOtp() {
+    setError(null);
+    setStatusMessage(null);
+    onClearNotice?.();
+
+    if (!email.trim()) {
+      setError('Enter the email address you want to activate.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await requestActivationOtp(email, name);
+      setOtpSent(true);
+      setOtp('');
+      setStatusMessage(
+        `6-digit activation OTP sent to ${res.sentTo}. Ask the Master Admin for the code (valid for ${Math.round(
+          res.expiresInSeconds / 60
+        )} minutes).`
+      );
+    } catch (err) {
+      setError(formatEmailAuthError(err));
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -98,8 +150,16 @@ export function AuthScreen({
     }
 
     if (mode === 'activate') {
+      if (!otpSent) {
+        await handleRequestOtp();
+        return;
+      }
       if (!email.trim()) {
         setError('Enter your authorized email address.');
+        return;
+      }
+      if (!validateOtpCode(otp)) {
+        setError(`Enter the 6-digit OTP sent to ${MASTER_OTP_EMAIL}.`);
         return;
       }
       if (password.length < 8) {
@@ -113,7 +173,8 @@ export function AuthScreen({
 
       setSubmitting(true);
       try {
-        await activateAccountWithEmailPassword(email, password, name);
+        await activateAccountWithEmailPassword(email, password, otp, name);
+        setOtp('');
         setPassword('');
         setConfirmPassword('');
       } catch (err) {
@@ -228,7 +289,7 @@ export function AuthScreen({
                 <div className="mt-5 space-y-4">
                   <p className="text-sm text-slate-700 leading-relaxed">
                     We sent a verification link to{' '}
-                    <span className="font-mono font-semibold text-slate-900">
+                    <span className="font-mono font-semibold text-slate-900 break-all">
                       {unverifiedEmail}
                     </span>
                     . Open your inbox, click the link, then click Continue
@@ -238,7 +299,7 @@ export function AuthScreen({
                   {statusMessage && (
                     <div
                       role="status"
-                      className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800"
+                      className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800 break-words [overflow-wrap:anywhere]"
                     >
                       {statusMessage}
                     </div>
@@ -247,7 +308,7 @@ export function AuthScreen({
                   {notice && !error && !statusMessage && (
                     <div
                       role="status"
-                      className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800"
+                      className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800 break-words [overflow-wrap:anywhere]"
                     >
                       {notice}
                     </div>
@@ -256,7 +317,7 @@ export function AuthScreen({
                   {error && (
                     <div
                       role="alert"
-                      className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
+                      className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700 break-words [overflow-wrap:anywhere]"
                     >
                       {error}
                     </div>
@@ -313,7 +374,7 @@ export function AuthScreen({
                     </h2>
                     <p className="text-xs text-slate-500">
                       {mode === 'activate'
-                        ? 'Set a password for your Master or Team User email.'
+                        ? `Requires a 6-digit OTP sent to ${MASTER_OTP_EMAIL}.`
                         : mode === 'forgot'
                           ? 'Receive a password reset link at your authorized email.'
                           : 'Sign in with your agency email and password.'}
@@ -330,23 +391,35 @@ export function AuthScreen({
                         exit={{ opacity: 0, y: -4 }}
                         transition={{ duration: 0.18 }}
                         role="status"
-                        className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800"
+                        className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800 break-words [overflow-wrap:anywhere]"
                       >
                         {notice}
                       </motion.div>
                     )}
                   </AnimatePresence>
 
+                  {mode === 'activate' && otpConfigured === false && !error && (
+                    <div
+                      role="status"
+                      className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 leading-relaxed"
+                    >
+                      Master Email OTP delivery ({MASTER_OTP_EMAIL}) is not
+                      connected yet. Sign in as a Master Admin and connect the
+                      free Google Apps Script relay in{' '}
+                      <span className="font-semibold">Settings</span> first.
+                    </div>
+                  )}
+
                   {statusMessage && (
                     <div
                       role="status"
-                      className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800"
+                      className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800 break-words [overflow-wrap:anywhere]"
                     >
                       {statusMessage}
                     </div>
                   )}
 
-                  {mode === 'activate' && (
+                  {mode === 'activate' && !otpSent && (
                     <div>
                       <label
                         htmlFor="activate-name"
@@ -367,80 +440,142 @@ export function AuthScreen({
                   )}
 
                   <div>
-                    <label
-                      htmlFor="login-email"
-                      className="block text-sm font-medium text-slate-700 mb-1.5"
-                    >
-                      Email Address
-                    </label>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label
+                        htmlFor="login-email"
+                        className="block text-sm font-medium text-slate-700"
+                      >
+                        Email Address
+                      </label>
+                      {mode === 'activate' && otpSent && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOtpSent(false);
+                            setOtp('');
+                            setStatusMessage(null);
+                            setError(null);
+                          }}
+                          className="text-xs font-medium text-blue-700 hover:text-blue-800"
+                        >
+                          Change email
+                        </button>
+                      )}
+                    </div>
                     <input
                       id="login-email"
                       type="email"
                       required
+                      disabled={mode === 'activate' && otpSent}
                       autoComplete="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="nexgriddigital@gmail.com"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15 disabled:bg-slate-50 disabled:text-slate-600"
                     />
                   </div>
 
-                  {mode !== 'forgot' && (
+                  {mode === 'activate' && otpSent && (
+                    <>
+                      <div>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <label
+                            htmlFor="activate-otp"
+                            className="block text-sm font-medium text-slate-700"
+                          >
+                            Master Email OTP (6 digits)
+                          </label>
+                          <button
+                            type="button"
+                            onClick={handleRequestOtp}
+                            disabled={submitting}
+                            className="text-xs font-medium text-blue-700 hover:text-blue-800 disabled:opacity-60"
+                          >
+                            Resend OTP
+                          </button>
+                        </div>
+                        <input
+                          id="activate-otp"
+                          type="text"
+                          inputMode="numeric"
+                          pattern="[0-9]{6}"
+                          maxLength={6}
+                          required
+                          autoComplete="one-time-code"
+                          value={otp}
+                          onChange={(e) =>
+                            setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))
+                          }
+                          placeholder="Enter 6-digit OTP from nexgriddigital@gmail.com"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-mono tracking-widest text-slate-900 placeholder:font-sans placeholder:tracking-normal placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="login-password"
+                          className="block text-sm font-medium text-slate-700 mb-1.5"
+                        >
+                          Create Password
+                        </label>
+                        <input
+                          id="login-password"
+                          type="password"
+                          required
+                          autoComplete="new-password"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="Minimum 8 characters"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="confirm-password"
+                          className="block text-sm font-medium text-slate-700 mb-1.5"
+                        >
+                          Confirm Password
+                        </label>
+                        <input
+                          id="confirm-password"
+                          type="password"
+                          required
+                          autoComplete="new-password"
+                          value={confirmPassword}
+                          onChange={(e) => setConfirmPassword(e.target.value)}
+                          placeholder="Re-enter password"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+                        />
+                      </div>
+                    </>
+                  )}
+
+                  {mode === 'login' && (
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
                         <label
                           htmlFor="login-password"
                           className="block text-sm font-medium text-slate-700"
                         >
-                          {mode === 'activate' ? 'Create Password' : 'Password'}
+                          Password
                         </label>
-                        {mode === 'login' && (
-                          <button
-                            type="button"
-                            onClick={() => switchMode('forgot')}
-                            className="text-xs font-medium text-blue-700 hover:text-blue-800"
-                          >
-                            Forgot password?
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => switchMode('forgot')}
+                          className="text-xs font-medium text-blue-700 hover:text-blue-800"
+                        >
+                          Forgot password?
+                        </button>
                       </div>
                       <input
                         id="login-password"
                         type="password"
                         required
-                        autoComplete={
-                          mode === 'activate'
-                            ? 'new-password'
-                            : 'current-password'
-                        }
+                        autoComplete="current-password"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder={
-                          mode === 'activate'
-                            ? 'Minimum 8 characters'
-                            : 'Enter your password'
-                        }
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
-                      />
-                    </div>
-                  )}
-
-                  {mode === 'activate' && (
-                    <div>
-                      <label
-                        htmlFor="confirm-password"
-                        className="block text-sm font-medium text-slate-700 mb-1.5"
-                      >
-                        Confirm Password
-                      </label>
-                      <input
-                        id="confirm-password"
-                        type="password"
-                        required
-                        autoComplete="new-password"
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        placeholder="Re-enter password"
+                        placeholder="Enter your password"
                         className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
                       />
                     </div>
@@ -449,7 +584,7 @@ export function AuthScreen({
                   {error && (
                     <div
                       role="alert"
-                      className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
+                      className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700 break-words [overflow-wrap:anywhere]"
                     >
                       {error}
                     </div>
@@ -462,12 +597,16 @@ export function AuthScreen({
                   >
                     {submitting
                       ? mode === 'activate'
-                        ? 'Activating Account...'
+                        ? otpSent
+                          ? 'Verifying OTP & Activating...'
+                          : 'Sending OTP...'
                         : mode === 'forgot'
                           ? 'Sending Reset Link...'
                           : 'Signing In...'
                       : mode === 'activate'
-                        ? 'Activate Account'
+                        ? otpSent
+                          ? 'Verify OTP & Activate Account'
+                          : `Send OTP to ${MASTER_OTP_EMAIL}`
                         : mode === 'forgot'
                           ? 'Send Password Reset Email'
                           : 'Sign In'}
