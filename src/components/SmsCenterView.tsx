@@ -1,13 +1,29 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { MessageSquare, Search, Send } from 'lucide-react';
-import type { AgencySnapshot, SmsCategory } from '../types';
-import { sendSms } from '../api/client';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  MessageSquare,
+  Search,
+  Send,
+  Settings,
+  Smartphone,
+} from 'lucide-react';
+import type { AgencySnapshot, SmsCategory, UserRole } from '../types';
+import {
+  fetchSmsDeliveryConfig,
+  sendSms,
+  type SmsDeliveryConfig,
+} from '../api/client';
 import {
   getSmsSegmentInfo,
   interpolateSmsTemplate,
   SMS_TEMPLATE_DEFINITIONS,
 } from '../utils/nexgridLogic';
+import {
+  buildSmsUri,
+  formatSmsStatusLabel,
+} from '../utils/smsGatewayLogic';
 
 function createIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -37,12 +53,16 @@ interface SmsCenterViewProps {
   snapshot: AgencySnapshot;
   onSnapshotChange: (next: AgencySnapshot) => void;
   prefill: SmsComposerPrefill | null;
+  currentUserRole?: UserRole;
+  onOpenSettings?: () => void;
 }
 
 export function SmsCenterView({
   snapshot,
   onSnapshotChange,
   prefill,
+  currentUserRole,
+  onOpenSettings,
 }: SmsCenterViewProps) {
   const [category, setCategory] = useState<SmsCategory>('expiry_reminder');
   const [customerId, setCustomerId] = useState<number | ''>(
@@ -61,9 +81,31 @@ export function SmsCenterView({
   const idempotencyKeyRef = useRef<string>(createIdempotencyKey());
   const [error, setError] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
+  const [smsConfig, setSmsConfig] = useState<SmsDeliveryConfig>({
+    configured: false,
+    relayUrl: '',
+    providerLabel: '',
+  });
+  const [configLoaded, setConfigLoaded] = useState(false);
 
   const [logFilter, setLogFilter] = useState<'all' | SmsCategory>('all');
   const [logSearch, setLogSearch] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    fetchSmsDeliveryConfig()
+      .then((cfg) => {
+        if (!active) return;
+        setSmsConfig(cfg);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setConfigLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Rotate idempotency key whenever the composed SMS content or recipient changes
   useEffect(() => {
@@ -192,8 +234,9 @@ export function SmsCenterView({
     regenerateFromSelection(nextCat, customerId, customNote);
   }
 
-  async function handleSendSms(e: React.FormEvent) {
-    e.preventDefault();
+  async function dispatchSms(
+    deliveryMode: 'auto' | 'device_handoff' | 'log_only'
+  ) {
     if (sendingRef.current) {
       return;
     }
@@ -220,29 +263,51 @@ export function SmsCenterView({
         category,
         message: message.trim(),
         idempotencyKey: idempotencyKeyRef.current,
+        deliveryMode,
       });
       onSnapshotChange(next);
       idempotencyKeyRef.current = createIdempotencyKey();
       const latestLog = next.smsLogs[0];
       if (latestLog?.status === 'failed') {
         setError(
-          `SMS delivery failed (${latestLog.providerInfo || 'gateway error'}). Recorded in history.`
+          `SMS delivery failed: ${latestLog.providerInfo || 'gateway error'}. Recorded in history.`
         );
       } else if (latestLog?.status === 'sent') {
         setSuccessBanner(
-          `Single SMS sent to ${recipientName || phone} (${latestLog.providerInfo}).`
+          `Live SMS delivered to ${recipientName || phone} via ${latestLog.providerInfo}.`
+        );
+      } else if (deliveryMode === 'device_handoff') {
+        setSuccessBanner(
+          `Opened in your device SMS app for ${recipientName || phone} and logged in history. Tap Send inside your Messages app to deliver.`
         );
       } else {
-        setSuccessBanner(`SMS recorded for ${recipientName || phone}.`);
+        setSuccessBanner(
+          `Saved to audit log only for ${recipientName || phone} — no live SMS was sent.`
+        );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to send SMS.');
+      setError(err instanceof Error ? err.message : 'Unable to process SMS.');
     } finally {
       sendingRef.current = false;
       setSending(false);
     }
   }
 
+  async function handleSendSms(e: React.FormEvent) {
+    e.preventDefault();
+    await dispatchSms(smsConfig.configured ? 'auto' : 'log_only');
+  }
+
+  function handleDeviceSmsClick(e: React.MouseEvent<HTMLAnchorElement>) {
+    if (!buildSmsUri(phone, message)) {
+      e.preventDefault();
+      setError('Enter a valid recipient phone number and SMS message first.');
+      return;
+    }
+    void dispatchSms('device_handoff');
+  }
+
+  const smsUri = useMemo(() => buildSmsUri(phone, message), [phone, message]);
   const segmentInfo = useMemo(() => getSmsSegmentInfo(message), [message]);
 
   const filteredLogs = useMemo(() => {
@@ -266,13 +331,61 @@ export function SmsCenterView({
       {/* Left: SMS Composer */}
       <section className="xl:col-span-5 rounded-xl border border-slate-200 bg-white p-5 self-start">
         <div className="border-b border-slate-200 pb-4">
-          <h2 className="text-base font-semibold text-slate-900">
-            SMS Composer
-          </h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-slate-900">
+              SMS Composer
+            </h2>
+            {configLoaded && (
+              <span
+                className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                  smsConfig.configured
+                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                }`}
+              >
+                {smsConfig.configured ? 'Live Relay Active' : 'No Live Gateway'}
+              </span>
+            )}
+          </div>
           <p className="text-xs text-slate-500 mt-0.5">
             Select one of the 5 agency message types or customize directly.
           </p>
         </div>
+
+        {configLoaded && !smsConfig.configured && (
+          <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50/80 p-3 text-xs text-amber-900 space-y-2">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+              <p className="leading-relaxed">
+                <strong>No live SMS gateway connected.</strong> Saving logs here
+                only records history and will <strong>not</strong> text the
+                customer&apos;s phone. Use <strong>Send via Phone SMS App</strong>{' '}
+                below (100% free via your SIM) or connect a free relay (TextBee
+                Android SIM / SMSEthiopia / AfroMessage) in Settings.
+              </p>
+            </div>
+            {currentUserRole === 'master' && onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-white px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100/60"
+              >
+                <Settings className="h-3.5 w-3.5" />
+                <span>Set Up Live SMS Relay in Settings</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {configLoaded && smsConfig.configured && (
+          <div className="mt-4 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900">
+            <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0" />
+            <span>
+              Live SMS dispatch enabled via{' '}
+              <strong>{smsConfig.providerLabel}</strong>.
+            </span>
+          </div>
+        )}
 
         <form onSubmit={handleSendSms} className="mt-4 space-y-4">
           {/* 5 SMS Template Types */}
@@ -456,15 +569,56 @@ export function SmsCenterView({
             )}
           </AnimatePresence>
 
-          <motion.button
-            type="submit"
-            whileTap={{ scale: 0.985 }}
-            disabled={sending}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60 transition-colors"
-          >
-            <Send className="h-4 w-4" />
-            <span>{sending ? 'Dispatching...' : 'Send SMS'}</span>
-          </motion.button>
+          {smsConfig.configured ? (
+            <div className="space-y-2">
+              <motion.button
+                type="submit"
+                whileTap={{ scale: 0.985 }}
+                disabled={sending}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60 transition-colors"
+              >
+                <Send className="h-4 w-4" />
+                <span>{sending ? 'Sending Live SMS...' : 'Send Live SMS'}</span>
+              </motion.button>
+              {smsUri && (
+                <a
+                  href={smsUri}
+                  onClick={handleDeviceSmsClick}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+                >
+                  <Smartphone className="h-3.5 w-3.5" />
+                  <span>Open in Phone SMS App Instead</span>
+                </a>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <a
+                href={smsUri ?? '#'}
+                onClick={handleDeviceSmsClick}
+                aria-disabled={!smsUri}
+                className={`w-full inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-white transition-colors ${
+                  smsUri
+                    ? 'bg-blue-700 hover:bg-blue-800'
+                    : 'bg-blue-400 cursor-not-allowed'
+                }`}
+              >
+                <Smartphone className="h-4 w-4" />
+                <span>Send via Phone SMS App & Log</span>
+              </a>
+              <motion.button
+                type="submit"
+                whileTap={{ scale: 0.985 }}
+                disabled={sending}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span>
+                  {sending ? 'Saving...' : 'Save Audit Log Only (No SMS Sent)'}
+                </span>
+              </motion.button>
+            </div>
+          )}
         </form>
       </section>
 
@@ -556,14 +710,12 @@ export function SmsCenterView({
                       className={
                         log.status === 'failed'
                           ? 'text-red-700 font-medium'
-                          : 'text-emerald-700 font-medium'
+                          : log.status === 'sent'
+                            ? 'text-emerald-700 font-medium'
+                            : 'text-amber-700 font-medium'
                       }
                     >
-                      {log.status === 'sent'
-                        ? 'Delivered'
-                        : log.status === 'logged'
-                          ? 'Logged'
-                          : 'Failed'}
+                      {formatSmsStatusLabel(log.status)}
                     </span>
                   </div>
                 </div>

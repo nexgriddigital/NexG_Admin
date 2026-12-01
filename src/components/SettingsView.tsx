@@ -6,6 +6,7 @@ import {
   ExternalLink,
   KeyRound,
   MailCheck,
+  MessageSquare,
   RotateCcw,
   Trash2,
 } from 'lucide-react';
@@ -13,15 +14,24 @@ import type { AgencySnapshot, AppUser } from '../types';
 import {
   changeOwnPassword,
   fetchActivationOtpConfig,
+  fetchSmsDeliveryConfig,
   resetAgencyData,
   saveActivationOtpConfig,
+  saveSmsDeliveryConfig,
+  sendTestSmsViaRelay,
   testActivationOtpRelay,
+  testSmsDeliveryRelay,
 } from '../api/client';
 import {
   GOOGLE_APPS_SCRIPT_OTP_TEMPLATE,
   isValidAppsScriptWebhookUrl,
   MASTER_OTP_EMAIL,
 } from '../utils/masterOtpLogic';
+import {
+  GOOGLE_APPS_SCRIPT_SMS_TEMPLATE,
+  isValidSmsRelayUrl,
+  SMS_PROVIDER_OPTIONS,
+} from '../utils/smsGatewayLogic';
 import { Modal } from './Modal';
 
 function formatReadableError(err: unknown, fallback: string): string {
@@ -77,6 +87,20 @@ export function SettingsView({
   const [showScriptGuide, setShowScriptGuide] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
 
+  const [smsRelayUrl, setSmsRelayUrl] = useState('');
+  const [smsProviderLabel, setSmsProviderLabel] = useState<string>(
+    SMS_PROVIDER_OPTIONS[0]
+  );
+  const [smsEnabled, setSmsEnabled] = useState(false);
+  const [smsSaving, setSmsSaving] = useState(false);
+  const [smsTesting, setSmsTesting] = useState(false);
+  const [smsTestPhone, setSmsTestPhone] = useState('');
+  const [smsTestSending, setSmsTestSending] = useState(false);
+  const [smsError, setSmsError] = useState<string | null>(null);
+  const [smsSuccess, setSmsSuccess] = useState<string | null>(null);
+  const [showSmsGuide, setShowSmsGuide] = useState(false);
+  const [copiedSmsScript, setCopiedSmsScript] = useState(false);
+
   useEffect(() => {
     if (currentUser.role !== 'master') return;
     let active = true;
@@ -85,6 +109,14 @@ export function SettingsView({
         if (!active) return;
         setOtpRelayUrl(cfg.relayUrl);
         setOtpEnabled(cfg.configured);
+      })
+      .catch(() => {});
+    fetchSmsDeliveryConfig()
+      .then((cfg) => {
+        if (!active) return;
+        setSmsRelayUrl(cfg.relayUrl);
+        setSmsProviderLabel(cfg.providerLabel || SMS_PROVIDER_OPTIONS[0]);
+        setSmsEnabled(cfg.configured);
       })
       .catch(() => {});
     return () => {
@@ -222,6 +254,82 @@ export function SettingsView({
       setTimeout(() => setCopiedScript(false), 2500);
     } catch {
       setOtpError('Could not copy automatically — select the script text and copy manually.');
+    }
+  }
+
+  async function handleSaveSmsConfig(e: React.FormEvent) {
+    e.preventDefault();
+    setSmsError(null);
+    setSmsSuccess(null);
+    setSmsSaving(true);
+    try {
+      const saved = await saveSmsDeliveryConfig(
+        smsRelayUrl,
+        smsProviderLabel,
+        Boolean(smsRelayUrl.trim())
+      );
+      setSmsRelayUrl(saved.relayUrl);
+      setSmsProviderLabel(saved.providerLabel);
+      setSmsEnabled(saved.configured);
+      setSmsSuccess(
+        saved.configured
+          ? `Live SMS Relay saved (${saved.providerLabel}). Messages sent from SMS Center will transmit via this gateway.`
+          : 'SMS Relay URL cleared.'
+      );
+    } catch (err) {
+      setSmsError(
+        formatReadableError(err, 'Unable to save Live SMS Relay configuration.')
+      );
+    } finally {
+      setSmsSaving(false);
+    }
+  }
+
+  async function handleTestSmsRelay() {
+    setSmsError(null);
+    setSmsSuccess(null);
+    setSmsTesting(true);
+    try {
+      const res = await testSmsDeliveryRelay(smsRelayUrl);
+      setSmsSuccess(
+        res.configured
+          ? `SMS Relay responded cleanly (${res.provider}) and your provider API key is configured. Click Save SMS Gateway if not saved yet.`
+          : `SMS Relay is reachable (${res.provider}), but the API key placeholder in Code.gs still needs to be replaced and deployed as a New version.`
+      );
+    } catch (err) {
+      setSmsError(
+        formatReadableError(err, 'Unable to reach your SMS Apps Script URL.')
+      );
+    } finally {
+      setSmsTesting(false);
+    }
+  }
+
+  async function handleSendTestSms() {
+    setSmsError(null);
+    setSmsSuccess(null);
+    setSmsTestSending(true);
+    try {
+      const res = await sendTestSmsViaRelay(smsRelayUrl, smsTestPhone);
+      setSmsSuccess(
+        `Test SMS accepted by ${res.provider} for ${smsTestPhone.trim()}. Check the phone to confirm delivery.`
+      );
+    } catch (err) {
+      setSmsError(
+        formatReadableError(err, 'Test SMS dispatch failed.')
+      );
+    } finally {
+      setSmsTestSending(false);
+    }
+  }
+
+  async function handleCopySmsScript() {
+    try {
+      await navigator.clipboard.writeText(GOOGLE_APPS_SCRIPT_SMS_TEMPLATE);
+      setCopiedSmsScript(true);
+      setTimeout(() => setCopiedSmsScript(false), 2500);
+    } catch {
+      setSmsError('Could not copy automatically — select the script text and copy manually.');
     }
   }
 
@@ -560,6 +668,223 @@ export function SettingsView({
               </div>
               <pre className="max-h-56 overflow-auto rounded-lg border border-slate-200 bg-white p-3 font-mono text-[11px] leading-relaxed text-slate-800">
                 {GOOGLE_APPS_SCRIPT_OTP_TEMPLATE}
+              </pre>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Live SMS Delivery Gateway */}
+      {currentUser.role === 'master' && (
+        <section className="rounded-xl border border-slate-200 bg-white p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
+            <div className="flex items-center gap-2">
+              <MessageSquare className="h-4 w-4 text-blue-700 shrink-0" />
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Live SMS Delivery Gateway (Customer Texts)
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Connect your own free Android SIM (TextBee), SMSEthiopia, or
+                  AfroMessage via a private Google Apps Script relay so SMS Center
+                  actually delivers texts.
+                </p>
+              </div>
+            </div>
+            <span
+              className={`rounded-md px-2.5 py-1 text-xs font-semibold ${
+                smsEnabled
+                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                  : 'bg-amber-50 text-amber-800 border border-amber-200'
+              }`}
+            >
+              {smsEnabled ? 'Active' : 'Setup Needed'}
+            </span>
+          </div>
+
+          <form onSubmit={handleSaveSmsConfig} className="mt-4 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label
+                  htmlFor="settings-sms-provider"
+                  className="block text-sm font-medium text-slate-700 mb-1"
+                >
+                  SMS Provider Mode
+                </label>
+                <select
+                  id="settings-sms-provider"
+                  value={smsProviderLabel}
+                  onChange={(e) => setSmsProviderLabel(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+                >
+                  {SMS_PROVIDER_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor="settings-sms-relay-url"
+                  className="block text-sm font-medium text-slate-700 mb-1"
+                >
+                  SMS Google Apps Script Web App URL (/exec)
+                </label>
+                <input
+                  id="settings-sms-relay-url"
+                  type="url"
+                  value={smsRelayUrl}
+                  onChange={(e) => setSmsRelayUrl(e.target.value)}
+                  placeholder="https://script.google.com/macros/s/.../exec"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+                />
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-500">
+              Your SMS API key stays strictly inside your private Google Apps
+              Script (never saved in the browser or public repo). If you prefer
+              zero setup, you can still use{' '}
+              <strong>Send via Phone SMS App</strong> inside SMS Center.
+            </p>
+
+            {smsError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 break-words [overflow-wrap:anywhere]"
+              >
+                {smsError}
+              </div>
+            )}
+
+            {smsSuccess && (
+              <div
+                role="status"
+                className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 break-words [overflow-wrap:anywhere]"
+              >
+                {smsSuccess}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="submit"
+                disabled={smsSaving}
+                className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60 transition-colors"
+              >
+                {smsSaving ? 'Saving...' : 'Save SMS Gateway'}
+              </button>
+              <button
+                type="button"
+                onClick={handleTestSmsRelay}
+                disabled={smsTesting || !smsRelayUrl.trim()}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors"
+              >
+                {smsTesting ? 'Testing...' : 'Test Connection'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSmsGuide((v) => !v)}
+                className="text-xs font-semibold text-blue-700 hover:text-blue-800"
+              >
+                {showSmsGuide
+                  ? 'Hide SMS Setup Guide'
+                  : 'How to connect Free Android SIM or Ethiopian SMS API'}
+              </button>
+              {isValidSmsRelayUrl(smsRelayUrl) && (
+                <a
+                  href={smsRelayUrl.trim()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900"
+                >
+                  <span>Open /exec URL in new tab</span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
+            </div>
+
+            {isValidSmsRelayUrl(smsRelayUrl) && (
+              <div className="pt-2 border-t border-slate-100 flex flex-wrap items-end gap-2">
+                <div className="flex-1 min-w-[200px] max-w-xs">
+                  <label
+                    htmlFor="settings-sms-test-phone"
+                    className="block text-xs font-medium text-slate-600 mb-1"
+                  >
+                    Send Live Test SMS To
+                  </label>
+                  <input
+                    id="settings-sms-test-phone"
+                    type="tel"
+                    value={smsTestPhone}
+                    onChange={(e) => setSmsTestPhone(e.target.value)}
+                    placeholder="+251911000000"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-mono text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSendTestSms}
+                  disabled={smsTestSending || !smsTestPhone.trim()}
+                  className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-60"
+                >
+                  {smsTestSending ? 'Sending Test...' : 'Send Test SMS'}
+                </button>
+              </div>
+            )}
+          </form>
+
+          {showSmsGuide && (
+            <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3 text-xs text-slate-700">
+              <ol className="list-decimal list-inside space-y-1.5 leading-relaxed">
+                <li>
+                  For <strong>100% free SMS using your own Android SIM</strong>, install{' '}
+                  <span className="font-mono font-semibold">textbee.dev</span> on your Android phone and copy your Device ID &amp; API Key (or use your{' '}
+                  <span className="font-semibold">SMSEthiopia / AfroMessage</span> key).
+                </li>
+                <li>
+                  Open <span className="font-mono font-semibold">script.google.com</span>, create a{' '}
+                  <span className="font-semibold">New project</span>, paste the script below into{' '}
+                  <span className="font-mono">Code.gs</span>, fill in your provider credentials at the top, and press{' '}
+                  <span className="font-semibold">Save (Ctrl+S)</span>.
+                </li>
+                <li>
+                  Click <span className="font-semibold">Deploy → New deployment → Web app</span> with{' '}
+                  <span className="font-semibold">Execute as: Me</span> and{' '}
+                  <span className="font-semibold">Who has access: Anyone</span>.
+                </li>
+                <li>
+                  Paste the <span className="font-mono">/exec</span> URL above, click{' '}
+                  <span className="font-semibold">Save SMS Gateway</span>, and send yourself a test SMS.
+                </li>
+              </ol>
+
+              <div className="flex items-center justify-between pt-1">
+                <span className="font-semibold text-slate-900">
+                  SMS Relay Apps Script (Code.gs)
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopySmsScript}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  {copiedSmsScript ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-700" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>Copy SMS Script</span>
+                    </>
+                  )}
+                </button>
+              </div>
+              <pre className="max-h-56 overflow-auto rounded-lg border border-slate-200 bg-white p-3 font-mono text-[11px] leading-relaxed text-slate-800">
+                {GOOGLE_APPS_SCRIPT_SMS_TEMPLATE}
               </pre>
             </div>
           )}

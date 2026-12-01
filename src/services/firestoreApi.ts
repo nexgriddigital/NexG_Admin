@@ -71,6 +71,10 @@ import {
   normalizeActivationEmail,
   validateOtpCode,
 } from '../utils/masterOtpLogic';
+import {
+  isValidSmsRelayUrl,
+  SMS_PROVIDER_OPTIONS,
+} from '../utils/smsGatewayLogic';
 
 export const MASTER_NAME = 'Amanueal Getahun';
 export const PRIMARY_MASTER_EMAIL = 'nexgriddigital@gmail.com';
@@ -1785,6 +1789,189 @@ export async function deleteExpense(id: number): Promise<AgencySnapshot> {
   return fetchSnapshot();
 }
 
+export interface SmsDeliveryConfig {
+  configured: boolean;
+  relayUrl: string;
+  providerLabel: string;
+}
+
+async function callSmsRelay(
+  relayUrl: string,
+  payload: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  if (!isValidSmsRelayUrl(relayUrl)) {
+    throw new Error(
+      'SMS delivery relay URL must be a valid Google Apps Script Web App URL ending in /exec.'
+    );
+  }
+  let response: Response;
+  try {
+    response = await fetch(relayUrl, {
+      method: 'POST',
+      mode: 'cors',
+      credentials: 'omit',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    throw new Error(
+      'Could not reach your SMS Google Apps Script URL (CORS or access setting). Ensure Code.gs is saved and deployed with "Who has access: Anyone".'
+    );
+  }
+  if (!response.ok) {
+    throw new Error(
+      `SMS relay returned HTTP ${response.status}. Check your Apps Script deployment in Settings.`
+    );
+  }
+  const data = (await response.json().catch(() => null)) as Record<
+    string,
+    unknown
+  > | null;
+  if (!data || data.ok !== true) {
+    throw new Error(
+      typeof data?.error === 'string' && data.error
+        ? data.error
+        : 'SMS relay rejected the request.'
+    );
+  }
+  return data;
+}
+
+export async function fetchSmsDeliveryConfig(): Promise<SmsDeliveryConfig> {
+  const defaultProvider = SMS_PROVIDER_OPTIONS[0];
+  try {
+    const snap = await getDoc(doc(db, 'meta', 'smsConfig'));
+    if (snap.exists()) {
+      const data = snap.data();
+      const relayUrl = clip(String(data.relayUrl || ''), 500);
+      const providerLabel =
+        clip(String(data.providerLabel || ''), 80) || defaultProvider;
+      const enabled = Boolean(data.enabled) && isValidSmsRelayUrl(relayUrl);
+      return {
+        configured: enabled,
+        relayUrl,
+        providerLabel,
+      };
+    }
+  } catch {
+    // Config doc not created yet or offline
+  }
+  return {
+    configured: false,
+    relayUrl: '',
+    providerLabel: defaultProvider,
+  };
+}
+
+export async function saveSmsDeliveryConfig(
+  relayUrl: string,
+  providerLabel: string,
+  enabled: boolean
+): Promise<SmsDeliveryConfig> {
+  const cleanUrl = clip(relayUrl, 500);
+  const cleanLabel =
+    clip(providerLabel, 80) || SMS_PROVIDER_OPTIONS[0];
+  if (cleanUrl && !isValidSmsRelayUrl(cleanUrl)) {
+    throw new Error(
+      'Enter a valid Google Apps Script Web App URL ending in /exec (https://script.google.com/macros/s/.../exec).'
+    );
+  }
+  const effectiveEnabled = Boolean(enabled && cleanUrl);
+
+  const smsRef = doc(db, 'meta', 'smsConfig');
+  const path = 'meta/smsConfig';
+  try {
+    const existing = await getDoc(smsRef);
+    if (existing.exists()) {
+      await updateDoc(smsRef, {
+        enabled: effectiveEnabled,
+        relayUrl: cleanUrl,
+        providerLabel: cleanLabel,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(smsRef, {
+        enabled: effectiveEnabled,
+        relayUrl: cleanUrl,
+        providerLabel: cleanLabel,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+
+  return {
+    configured: effectiveEnabled,
+    relayUrl: cleanUrl,
+    providerLabel: cleanLabel,
+  };
+}
+
+export async function testSmsDeliveryRelay(
+  relayUrl: string
+): Promise<{ provider: string; configured: boolean }> {
+  const cleanUrl = clip(relayUrl, 500);
+  if (!isValidSmsRelayUrl(cleanUrl)) {
+    throw new Error(
+      'Enter a valid Google Apps Script Web App URL ending in /exec.'
+    );
+  }
+  try {
+    const getRes = await fetch(`${cleanUrl}?action=ping`, {
+      method: 'GET',
+      mode: 'cors',
+      credentials: 'omit',
+      redirect: 'follow',
+    });
+    if (getRes.ok) {
+      const getData = (await getRes.json().catch(() => null)) as Record<
+        string,
+        unknown
+      > | null;
+      if (getData && getData.ok === true) {
+        return {
+          provider: String(getData.provider || 'SMS Relay'),
+          configured: Boolean(getData.configured),
+        };
+      }
+    }
+  } catch {
+    // Fall back to POST ping
+  }
+
+  const res = await callSmsRelay(cleanUrl, { action: 'ping' });
+  return {
+    provider: String(res.provider || 'SMS Relay'),
+    configured: Boolean(res.configured),
+  };
+}
+
+export async function sendTestSmsViaRelay(
+  relayUrl: string,
+  phone: string
+): Promise<{ provider: string }> {
+  const cleanUrl = clip(relayUrl, 500);
+  const cleanPhone = clip(phone, 40);
+  if (!cleanPhone) {
+    throw new Error('Enter a phone number (e.g. +2519...) to send a test SMS.');
+  }
+  const msisdn = normalizeSmsMsisdn(cleanPhone) || cleanPhone;
+  const res = await callSmsRelay(cleanUrl, {
+    action: 'send_sms',
+    phone: cleanPhone,
+    msisdn,
+    recipientName: 'Admin Test',
+    category: 'update_inform',
+    message: 'Nexgrid Admin System test SMS: your live SMS relay is working.',
+  });
+  return {
+    provider: String(res.provider || 'SMS Relay'),
+  };
+}
+
 export async function sendSms(data: {
   customerId: number | null;
   recipientName: string;
@@ -1792,11 +1979,13 @@ export async function sendSms(data: {
   category: SmsCategory;
   message: string;
   idempotencyKey?: string;
+  deliveryMode?: 'auto' | 'device_handoff' | 'log_only';
 }): Promise<AgencySnapshot> {
   const phone = clip(data.phone, 40);
   const message = clip(data.message, 1600);
   const recipientName = clip(data.recipientName || 'Client', 160) || 'Client';
   const idempotencyKey = clip(data.idempotencyKey || '', 128);
+  const deliveryMode = data.deliveryMode || 'auto';
 
   if (!phone) throw new Error('Recipient phone number is required.');
   if (!VALID_SMS_CATEGORIES.includes(data.category)) {
@@ -1829,8 +2018,45 @@ export async function sendSms(data: {
         (row.status === 'sent' || row.status === 'logged')
       ) {
         throw new Error(
-          'Duplicate SMS prevented: this exact message was already sent to this number within the last 30 seconds.'
+          'Duplicate SMS prevented: this exact message was already recorded for this number within the last 30 seconds.'
         );
+      }
+    }
+
+    let status: 'sent' | 'logged' | 'failed' = 'logged';
+    let providerInfo = 'Manual Audit Log Only (Not Sent)';
+
+    if (deliveryMode === 'device_handoff') {
+      status = 'logged';
+      providerInfo = 'Device SMS App Handoff (Manual)';
+    } else if (deliveryMode === 'auto') {
+      const smsConfig = await fetchSmsDeliveryConfig();
+      if (smsConfig.configured && smsConfig.relayUrl) {
+        try {
+          const relayRes = await callSmsRelay(smsConfig.relayUrl, {
+            action: 'send_sms',
+            phone,
+            msisdn,
+            recipientName,
+            category: data.category,
+            message,
+            idempotencyKey,
+          });
+          status = 'sent';
+          providerInfo = clip(
+            String(relayRes.provider || smsConfig.providerLabel || 'Live SMS Relay'),
+            200
+          );
+        } catch (relayErr) {
+          status = 'failed';
+          providerInfo = clip(
+            relayErr instanceof Error ? relayErr.message : 'SMS gateway error',
+            200
+          );
+        }
+      } else {
+        status = 'logged';
+        providerInfo = 'Manual Audit Log Only (No Gateway Connected)';
       }
     }
 
@@ -1844,8 +2070,8 @@ export async function sendSms(data: {
       phone,
       category: data.category,
       message,
-      status: 'logged',
-      providerInfo: 'Cloud Firestore SMS Log',
+      status,
+      providerInfo,
       sentByName: clip(getCurrentActorName(), 160),
       idempotencyKey,
       createdAt: serverTimestamp(),

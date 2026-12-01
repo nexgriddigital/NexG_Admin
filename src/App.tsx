@@ -589,6 +589,8 @@ export default function App() {
                     snapshot={snapshot}
                     onSnapshotChange={setSnapshot}
                     prefill={smsPrefill}
+                    currentUserRole={currentUser.role}
+                    onOpenSettings={() => setActiveTab('settings')}
                   />
                 )}
 

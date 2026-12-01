@@ -252,6 +252,20 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidMetaSmsConfig(data) {
+      return data.keys().hasAll(['enabled', 'relayUrl', 'providerLabel', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['enabled', 'relayUrl', 'providerLabel', 'createdAt', 'updatedAt'])
+        && data.enabled is bool
+        && data.relayUrl is string && data.relayUrl.size() <= 500
+        && (
+          data.relayUrl == '' ||
+          data.relayUrl.matches('^https://script\\.google\\.com/(a/macros/[^/]+/)?macros/s/[A-Za-z0-9_\\-]+/exec$')
+        )
+        && data.providerLabel is string && data.providerLabel.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Team Users (Master-only provisioning; self-get allowed for verified staff login check)
     match /teamUsers/{userKey} {
       allow get: if isValidId(userKey) && (
@@ -469,17 +483,33 @@ service cloud.firestore {
         && isMasterAdmin();
     }
 
+    // Team-readable, Master-writable non-secret SMS Relay config
+    match /meta/smsConfig {
+      allow get: if isTeamMember();
+      allow create: if isValidMetaSmsConfig(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isMasterAdmin();
+      allow update: if isValidMetaSmsConfig(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'relayUrl', 'providerLabel', 'updatedAt'])
+        && isMasterAdmin();
+    }
+
     // Workspace Initialization Config (Master Admin writes; team reads)
     match /meta/{metaId} {
-      allow get: if isValidId(metaId) && metaId != 'otpConfig' && isTeamMember();
+      allow get: if isValidId(metaId) && metaId != 'otpConfig' && metaId != 'smsConfig' && isTeamMember();
       allow create: if isValidId(metaId)
         && metaId != 'otpConfig'
+        && metaId != 'smsConfig'
         && isValidMetaConfig(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && isMasterAdmin();
       allow update: if isValidId(metaId)
         && metaId != 'otpConfig'
+        && metaId != 'smsConfig'
         && isValidMetaConfig(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time

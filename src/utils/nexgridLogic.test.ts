@@ -33,6 +33,13 @@ import {
   normalizeActivationEmail,
   validateOtpCode,
 } from './masterOtpLogic';
+import {
+  buildSmsUri,
+  formatSmsStatusLabel,
+  GOOGLE_APPS_SCRIPT_SMS_TEMPLATE,
+  isValidSmsRelayUrl,
+  sanitizeSmsDialNumber,
+} from './smsGatewayLogic';
 import type { Expense, Payment } from '../types';
 
 test('domain expiry calculations classify expired, critical, expiring_soon, and healthy', () => {
@@ -396,6 +403,39 @@ test('masterOtpLogic validates Apps Script webhook URLs, 6-digit OTPs, and targe
   );
   assert.equal(isValidEmailAddress('user@nexgrid.lol'), true);
   assert.equal(isValidEmailAddress('bad-email'), false);
+});
+
+test('smsGatewayLogic builds safe sms: URIs, validates Apps Script URLs, and formats status labels', () => {
+  assert.equal(sanitizeSmsDialNumber('+251 999-607-940'), '+251999607940');
+  assert.equal(sanitizeSmsDialNumber('javascript:alert(1)'), null);
+  assert.equal(sanitizeSmsDialNumber('123'), null);
+
+  const uri = buildSmsUri('+251 999 607 940', 'Hello Yohannes, invoice ready.');
+  assert.equal(
+    uri,
+    'sms:+251999607940?body=Hello%20Yohannes%2C%20invoice%20ready.'
+  );
+  assert.equal(buildSmsUri('javascript:alert(1)', 'Hello'), null);
+  assert.equal(buildSmsUri('+251999607940', '   '), null);
+
+  assert.equal(
+    isValidSmsRelayUrl('https://script.google.com/macros/s/AKfycb123_abc/exec'),
+    true
+  );
+  assert.equal(
+    isValidSmsRelayUrl('https://evil.example.com/sms'),
+    false
+  );
+
+  assert.equal(formatSmsStatusLabel('sent'), 'Delivered');
+  assert.equal(formatSmsStatusLabel('logged'), 'Log Only (Manual)');
+  assert.equal(formatSmsStatusLabel('failed'), 'Failed');
+
+  assert.match(GOOGLE_APPS_SCRIPT_SMS_TEMPLATE, /function doGet\(e\)/);
+  assert.match(GOOGLE_APPS_SCRIPT_SMS_TEMPLATE, /function doPost\(e\)/);
+  assert.match(GOOGLE_APPS_SCRIPT_SMS_TEMPLATE, /TEXTBEE/);
+  assert.match(GOOGLE_APPS_SCRIPT_SMS_TEMPLATE, /SMSETHIOPIA/);
+  assert.match(GOOGLE_APPS_SCRIPT_SMS_TEMPLATE, /AFROMESSAGE/);
 });
 
 

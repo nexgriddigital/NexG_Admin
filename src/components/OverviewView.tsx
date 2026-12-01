@@ -11,6 +11,7 @@ import {
   getDomainStatusLabel,
   SMS_TEMPLATE_DEFINITIONS,
 } from '../utils/nexgridLogic';
+import { formatSmsStatusLabel } from '../utils/smsGatewayLogic';
 
 export type AdminTab =
   | 'overview'
@@ -460,9 +461,22 @@ export function OverviewView({
                         · {log.phone}
                       </span>
                     </span>
-                    <span className="font-medium text-blue-700 whitespace-nowrap">
-                      {categoryLabel(log.category)}
-                    </span>
+                    <div className="flex items-center gap-2 whitespace-nowrap">
+                      <span className="font-medium text-blue-700">
+                        {categoryLabel(log.category)}
+                      </span>
+                      <span
+                        className={
+                          log.status === 'failed'
+                            ? 'text-red-700 font-medium'
+                            : log.status === 'sent'
+                              ? 'text-emerald-700 font-medium'
+                              : 'text-amber-700 font-medium'
+                        }
+                      >
+                        · {formatSmsStatusLabel(log.status)}
+                      </span>
+                    </div>
                   </div>
                   <p className="mt-1 text-xs text-slate-600 line-clamp-2">
                     {log.message}
