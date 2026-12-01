@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
+  BarChart3,
   CreditCard,
   FileText,
   Globe,
@@ -43,6 +44,7 @@ import {
   type SmsComposerPrefill,
 } from './components/SmsCenterView';
 import { SettingsView } from './components/SettingsView';
+import { ReportsView } from './components/ReportsView';
 import { UsersView } from './components/UsersView';
 import { PublicDocumentView } from './components/PublicDocumentView';
 import { buildDocumentShareUrl, formatMoney } from './utils/nexgridLogic';
@@ -62,6 +64,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'domains', label: 'Domain Expiry', icon: Globe },
   { id: 'sms', label: 'SMS Center', icon: MessageSquare },
   { id: 'expenses', label: 'Expenses', icon: Receipt },
+  { id: 'reports', label: 'Reports', icon: BarChart3 },
   { id: 'users', label: 'Team Users', icon: ShieldCheck, masterOnly: true },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
@@ -173,7 +176,11 @@ export default function App() {
 
   useEffect(() => {
     if (!currentUser || publicDocToken) return;
-    if (activeTab === 'invoices' || activeTab === 'overview') {
+    if (
+      activeTab === 'invoices' ||
+      activeTab === 'overview' ||
+      activeTab === 'reports'
+    ) {
       fetchSnapshot()
         .then(setSnapshot)
         .catch(() => {});
@@ -381,7 +388,7 @@ export default function App() {
 
       {/* Sidebar Navigation (256px) */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-64 border-r border-slate-200 bg-white flex flex-col transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
+        className={`no-print fixed inset-y-0 left-0 z-40 w-64 border-r border-slate-200 bg-white flex flex-col transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
           mobileNavOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -482,7 +489,7 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between gap-4">
+        <header className="no-print sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -598,6 +605,16 @@ export default function App() {
                   <ExpensesView
                     snapshot={snapshot}
                     onSnapshotChange={setSnapshot}
+                  />
+                )}
+
+                {activeTab === 'reports' && (
+                  <ReportsView
+                    snapshot={snapshot}
+                    currentUser={currentUser}
+                    onNavigate={setActiveTab}
+                    onQuickSmsFromDomain={handleQuickSmsFromDomain}
+                    onQuickSmsFromPayment={handleQuickSmsFromPayment}
                   />
                 )}
 

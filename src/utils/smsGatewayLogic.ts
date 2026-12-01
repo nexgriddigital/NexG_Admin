@@ -27,7 +27,7 @@ export function buildSmsUri(phone: string, message: string): string | null {
 }
 
 export function formatSmsStatusLabel(status: SmsLog['status']): string {
-  if (status === 'sent') return 'Delivered';
+  if (status === 'sent') return 'Sent to Gateway';
   if (status === 'failed') return 'Failed';
   return 'Log Only (Manual)';
 }
@@ -45,6 +45,7 @@ var SMS_PROVIDER = 'TEXTBEE';
 // 1) TEXTBEE (100% Free using your Android phone & SIM — https://textbee.dev)
 var TEXTBEE_DEVICE_ID = 'PASTE_YOUR_TEXTBEE_DEVICE_ID';
 var TEXTBEE_API_KEY = 'PASTE_YOUR_TEXTBEE_API_KEY';
+var TEXTBEE_SIM_SLOT = null; // Optional: set 0 for SIM 1 or 1 for SIM 2 on Dual-SIM phones
 
 // 2) SMSETHIOPIA (https://smsethiopia.com)
 var SMSETHIOPIA_API_KEY = 'PASTE_YOUR_SMSETHIOPIA_KEY';
@@ -141,16 +142,20 @@ function doPost(e) {
     var resp;
 
     if (SMS_PROVIDER === 'TEXTBEE') {
+      var textbeePayload = {
+        recipients: [e164],
+        message: message
+      };
+      if (TEXTBEE_SIM_SLOT === 0 || TEXTBEE_SIM_SLOT === 1) {
+        textbeePayload.simSlotIndex = TEXTBEE_SIM_SLOT;
+      }
       resp = UrlFetchApp.fetch(
         'https://api.textbee.dev/api/v1/gateway/devices/' + encodeURIComponent(TEXTBEE_DEVICE_ID) + '/send-sms',
         {
           method: 'post',
           contentType: 'application/json',
           headers: { 'x-api-key': TEXTBEE_API_KEY },
-          payload: JSON.stringify({
-            recipients: [e164],
-            message: message
-          }),
+          payload: JSON.stringify(textbeePayload),
           muteHttpExceptions: true
         }
       );
@@ -199,9 +204,20 @@ function doPost(e) {
     var code = resp.getResponseCode();
     var text = resp.getContentText() || '';
     if (code >= 200 && code < 300) {
+      var detail = '';
+      try {
+        var parsed = JSON.parse(text);
+        var batchId =
+          (parsed && parsed.data && parsed.data.smsBatchId) ||
+          (parsed && parsed.smsBatchId) ||
+          '';
+        if (batchId) {
+          detail = ' · batch ' + String(batchId).slice(0, 16);
+        }
+      } catch (ignoreErr) {}
       return jsonOut({
         ok: true,
-        provider: SMS_PROVIDER + ' (HTTP ' + code + ')'
+        provider: SMS_PROVIDER + ' (HTTP ' + code + detail + ')'
       });
     }
 

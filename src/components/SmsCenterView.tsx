@@ -12,6 +12,7 @@ import {
 import type { AgencySnapshot, SmsCategory, UserRole } from '../types';
 import {
   fetchSmsDeliveryConfig,
+  prewarmSmsRelay,
   sendSms,
   type SmsDeliveryConfig,
 } from '../api/client';
@@ -97,6 +98,9 @@ export function SmsCenterView({
       .then((cfg) => {
         if (!active) return;
         setSmsConfig(cfg);
+        if (cfg.configured && cfg.relayUrl) {
+          prewarmSmsRelay(cfg.relayUrl);
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -264,6 +268,7 @@ export function SmsCenterView({
         message: message.trim(),
         idempotencyKey: idempotencyKeyRef.current,
         deliveryMode,
+        currentSnapshot: snapshot,
       });
       onSnapshotChange(next);
       idempotencyKeyRef.current = createIdempotencyKey();
@@ -274,7 +279,7 @@ export function SmsCenterView({
         );
       } else if (latestLog?.status === 'sent') {
         setSuccessBanner(
-          `Live SMS delivered to ${recipientName || phone} via ${latestLog.providerInfo}.`
+          `SMS accepted by gateway for ${recipientName || phone} (${latestLog.providerInfo}). Check your gateway device/app if delivery takes a moment.`
         );
       } else if (deliveryMode === 'device_handoff') {
         setSuccessBanner(

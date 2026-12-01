@@ -21,6 +21,7 @@ export type AdminTab =
   | 'domains'
   | 'sms'
   | 'expenses'
+  | 'reports'
   | 'users'
   | 'settings';
 

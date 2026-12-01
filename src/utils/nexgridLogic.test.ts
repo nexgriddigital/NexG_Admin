@@ -427,13 +427,14 @@ test('smsGatewayLogic builds safe sms: URIs, validates Apps Script URLs, and for
     false
   );
 
-  assert.equal(formatSmsStatusLabel('sent'), 'Delivered');
+  assert.equal(formatSmsStatusLabel('sent'), 'Sent to Gateway');
   assert.equal(formatSmsStatusLabel('logged'), 'Log Only (Manual)');
   assert.equal(formatSmsStatusLabel('failed'), 'Failed');
 
   assert.match(GOOGLE_APPS_SCRIPT_SMS_TEMPLATE, /function doGet\(e\)/);
   assert.match(GOOGLE_APPS_SCRIPT_SMS_TEMPLATE, /function doPost\(e\)/);
   assert.match(GOOGLE_APPS_SCRIPT_SMS_TEMPLATE, /TEXTBEE/);
+  assert.match(GOOGLE_APPS_SCRIPT_SMS_TEMPLATE, /TEXTBEE_SIM_SLOT/);
   assert.match(GOOGLE_APPS_SCRIPT_SMS_TEMPLATE, /SMSETHIOPIA/);
   assert.match(GOOGLE_APPS_SCRIPT_SMS_TEMPLATE, /AFROMESSAGE/);
 });

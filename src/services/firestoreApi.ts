@@ -20,6 +20,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   orderBy,
   query,
   serverTimestamp,
@@ -547,6 +548,7 @@ export async function changeOwnPassword(
 }
 
 export async function logoutSession(): Promise<void> {
+  cachedSmsConfig = null;
   await signOut(auth).catch(() => {});
 }
 
@@ -1838,6 +1840,19 @@ async function callSmsRelay(
   return data;
 }
 
+let cachedSmsConfig: SmsDeliveryConfig | null = null;
+
+export function prewarmSmsRelay(relayUrl: string): void {
+  const cleanUrl = clip(relayUrl, 500);
+  if (!isValidSmsRelayUrl(cleanUrl)) return;
+  void fetch(`${cleanUrl}?action=ping`, {
+    method: 'GET',
+    mode: 'cors',
+    credentials: 'omit',
+    redirect: 'follow',
+  }).catch(() => {});
+}
+
 export async function fetchSmsDeliveryConfig(): Promise<SmsDeliveryConfig> {
   const defaultProvider = SMS_PROVIDER_OPTIONS[0];
   try {
@@ -1848,20 +1863,24 @@ export async function fetchSmsDeliveryConfig(): Promise<SmsDeliveryConfig> {
       const providerLabel =
         clip(String(data.providerLabel || ''), 80) || defaultProvider;
       const enabled = Boolean(data.enabled) && isValidSmsRelayUrl(relayUrl);
-      return {
+      const cfg = {
         configured: enabled,
         relayUrl,
         providerLabel,
       };
+      cachedSmsConfig = cfg;
+      return cfg;
     }
   } catch {
     // Config doc not created yet or offline
   }
-  return {
+  const fallback = {
     configured: false,
     relayUrl: '',
     providerLabel: defaultProvider,
   };
+  cachedSmsConfig = fallback;
+  return fallback;
 }
 
 export async function saveSmsDeliveryConfig(
@@ -1903,11 +1922,13 @@ export async function saveSmsDeliveryConfig(
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 
-  return {
+  const saved = {
     configured: effectiveEnabled,
     relayUrl: cleanUrl,
     providerLabel: cleanLabel,
   };
+  cachedSmsConfig = saved;
+  return saved;
 }
 
 export async function testSmsDeliveryRelay(
@@ -1980,6 +2001,7 @@ export async function sendSms(data: {
   message: string;
   idempotencyKey?: string;
   deliveryMode?: 'auto' | 'device_handoff' | 'log_only';
+  currentSnapshot?: AgencySnapshot;
 }): Promise<AgencySnapshot> {
   const phone = clip(data.phone, 40);
   const message = clip(data.message, 1600);
@@ -1996,16 +2018,25 @@ export async function sendSms(data: {
   const msisdn = normalizeSmsMsisdn(phone) || phone;
   const id = generateNumericId();
   const path = `smsLogs/${id}`;
+  const actorName = clip(getCurrentActorName(), 160);
+  let status: 'sent' | 'logged' | 'failed' = 'logged';
+  let providerInfo = 'Manual Audit Log Only (Not Sent)';
 
   try {
-    const existingLogs = await getDocs(
-      query(collection(db, 'smsLogs'), orderBy('id', 'desc'))
-    );
+    const [existingLogs, smsConfig] = await Promise.all([
+      getDocs(query(collection(db, 'smsLogs'), orderBy('id', 'desc'), limit(5))),
+      deliveryMode === 'auto'
+        ? cachedSmsConfig
+          ? Promise.resolve(cachedSmsConfig)
+          : fetchSmsDeliveryConfig()
+        : Promise.resolve(null),
+    ]);
+
     const nowMs = Date.now();
-    for (const s of existingLogs.docs.slice(0, 20)) {
+    for (const s of existingLogs.docs) {
       const row = s.data();
       if (idempotencyKey && row.idempotencyKey === idempotencyKey) {
-        return fetchSnapshot();
+        return data.currentSnapshot ?? fetchSnapshot();
       }
       const createdIso = tsToIso(row.createdAt, '');
       const ageMs = createdIso ? nowMs - new Date(createdIso).getTime() : Infinity;
@@ -2023,15 +2054,11 @@ export async function sendSms(data: {
       }
     }
 
-    let status: 'sent' | 'logged' | 'failed' = 'logged';
-    let providerInfo = 'Manual Audit Log Only (Not Sent)';
-
     if (deliveryMode === 'device_handoff') {
       status = 'logged';
       providerInfo = 'Device SMS App Handoff (Manual)';
     } else if (deliveryMode === 'auto') {
-      const smsConfig = await fetchSmsDeliveryConfig();
-      if (smsConfig.configured && smsConfig.relayUrl) {
+      if (smsConfig?.configured && smsConfig.relayUrl) {
         try {
           const relayRes = await callSmsRelay(smsConfig.relayUrl, {
             action: 'send_sms',
@@ -2072,7 +2099,7 @@ export async function sendSms(data: {
       message,
       status,
       providerInfo,
-      sentByName: clip(getCurrentActorName(), 160),
+      sentByName: actorName,
       idempotencyKey,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -2085,6 +2112,28 @@ export async function sendSms(data: {
       throw error;
     }
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+
+  if (data.currentSnapshot) {
+    const newLog: SmsLog = {
+      id,
+      customerId:
+        data.customerId && Number(data.customerId) > 0
+          ? Number(data.customerId)
+          : null,
+      recipientName,
+      phone,
+      category: data.category,
+      message,
+      status,
+      providerInfo,
+      sentByName: actorName,
+      createdAt: new Date().toISOString(),
+    };
+    return {
+      ...data.currentSnapshot,
+      smsLogs: [newLog, ...data.currentSnapshot.smsLogs],
+    };
   }
   return fetchSnapshot();
 }
