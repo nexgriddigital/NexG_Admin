@@ -356,6 +356,9 @@ test('emailToDocId encodes emails deterministically matching Firestore rule esca
 test('masterOtpLogic validates Apps Script webhook URLs, 6-digit OTPs, and targets Master Email', () => {
   assert.equal(MASTER_OTP_EMAIL, 'nexgriddigital@gmail.com');
   assert.match(GOOGLE_APPS_SCRIPT_OTP_TEMPLATE, /nexgriddigital@gmail\.com/);
+  assert.match(GOOGLE_APPS_SCRIPT_OTP_TEMPLATE, /function doGet\(e\)/);
+  assert.match(GOOGLE_APPS_SCRIPT_OTP_TEMPLATE, /function doPost\(e\)/);
+  assert.match(GOOGLE_APPS_SCRIPT_OTP_TEMPLATE, /ContentService\.MimeType\.JSON/);
 
   assert.equal(
     isValidAppsScriptWebhookUrl(

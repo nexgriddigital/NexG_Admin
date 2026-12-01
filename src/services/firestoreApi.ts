@@ -250,11 +250,21 @@ async function callOtpRelay(
       'Master Email OTP delivery is not configured yet. Ask the Master Admin to set up the free Google Apps Script relay in Settings.'
     );
   }
-  const response = await fetch(relayUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify(payload),
-  });
+  let response: Response;
+  try {
+    response = await fetch(relayUrl, {
+      method: 'POST',
+      mode: 'cors',
+      credentials: 'omit',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    throw new Error(
+      'Could not reach your Google Apps Script URL (blocked by CORS or access settings). Make sure Code.gs is saved, re-deployed with "Who has access: Anyone" (not Only myself), and test opening the /exec link in an Incognito window.'
+    );
+  }
   if (!response.ok) {
     throw new Error(
       `Master OTP service returned HTTP ${response.status}. Check the Apps Script deployment in Settings.`
@@ -357,6 +367,31 @@ export async function testActivationOtpRelay(
       'Enter a valid Google Apps Script Web App URL ending in /exec.'
     );
   }
+  try {
+    const getRes = await fetch(`${cleanUrl}?action=ping`, {
+      method: 'GET',
+      mode: 'cors',
+      credentials: 'omit',
+      redirect: 'follow',
+    });
+    if (getRes.ok) {
+      const getData = (await getRes.json().catch(() => null)) as Record<
+        string,
+        unknown
+      > | null;
+      if (getData && getData.ok === true) {
+        return {
+          masterEmail:
+            typeof getData.masterEmail === 'string' && getData.masterEmail
+              ? getData.masterEmail
+              : MASTER_OTP_EMAIL,
+        };
+      }
+    }
+  } catch {
+    // Fall through to POST ping for deployments without doGet.
+  }
+
   const res = await callOtpRelay(cleanUrl, { action: 'ping' });
   return {
     masterEmail:

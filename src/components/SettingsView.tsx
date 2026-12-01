@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Check,
   Copy,
+  ExternalLink,
   KeyRound,
   MailCheck,
   RotateCcw,
@@ -18,6 +19,7 @@ import {
 } from '../api/client';
 import {
   GOOGLE_APPS_SCRIPT_OTP_TEMPLATE,
+  isValidAppsScriptWebhookUrl,
   MASTER_OTP_EMAIL,
 } from '../utils/masterOtpLogic';
 import { Modal } from './Modal';
@@ -493,6 +495,17 @@ export function SettingsView({
                   ? 'Hide Setup Guide'
                   : 'How to create the free Google Apps Script (1 min)'}
               </button>
+              {isValidAppsScriptWebhookUrl(otpRelayUrl) && (
+                <a
+                  href={otpRelayUrl.trim()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900"
+                >
+                  <span>Open /exec URL in new tab</span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
             </div>
           </form>
 
@@ -505,16 +518,21 @@ export function SettingsView({
                   <span className="font-semibold">New project</span>.
                 </li>
                 <li>
-                  Replace the default code with the script below and save.
+                  Replace all default code in <span className="font-mono">Code.gs</span> with the script below and click{' '}
+                  <span className="font-semibold">Save (Ctrl+S)</span> before deploying.
                 </li>
                 <li>
                   Click <span className="font-semibold">Deploy → New deployment → Web app</span>, set{' '}
                   <span className="font-semibold">Execute as: Me</span> and{' '}
-                  <span className="font-semibold">Who has access: Anyone</span>, and authorize email permission.
+                  <span className="font-semibold">Who has access: Anyone</span> (not &ldquo;Only myself&rdquo; or &ldquo;Anyone with Google account&rdquo;), and authorize email permission.{' '}
+                  <span className="text-slate-500">
+                    If you edit the script later, click Deploy → Manage deployments → Edit → Version: New version → Deploy.
+                  </span>
                 </li>
                 <li>
-                  Copy the Web App URL ending in <span className="font-mono">/exec</span>, paste it above, and click{' '}
-                  <span className="font-semibold">Save OTP Relay</span>.
+                  Copy the Web App URL ending in <span className="font-mono">/exec</span>, paste it above, click{' '}
+                  <span className="font-semibold">Save OTP Relay</span>, and verify with{' '}
+                  <span className="font-semibold">Test Connection</span>.
                 </li>
               </ol>
 

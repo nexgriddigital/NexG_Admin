@@ -64,6 +64,18 @@ function generateSixDigitOtp(email) {
   return String(100000 + num);
 }
 
+function doGet(e) {
+  var action = String((e && e.parameter && e.parameter.action) || 'ping');
+  if (action === 'ping') {
+    return jsonOut({
+      ok: true,
+      masterEmail: MASTER_EMAIL,
+      status: 'ready'
+    });
+  }
+  return jsonOut({ ok: false, error: 'Use POST for OTP requests.' });
+}
+
 function doPost(e) {
   try {
     var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
