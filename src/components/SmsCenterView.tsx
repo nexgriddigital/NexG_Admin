@@ -353,7 +353,8 @@ export function SmsCenterView({
             )}
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Select one of the 5 agency message types or customize directly.
+            Select one of the {SMS_TEMPLATE_DEFINITIONS.length} agency message
+            types or customize directly.
           </p>
         </div>
 
@@ -393,7 +394,7 @@ export function SmsCenterView({
         )}
 
         <form onSubmit={handleSendSms} className="mt-4 space-y-4">
-          {/* 5 SMS Template Types */}
+          {/* SMS Template Types */}
           <div>
             <span className="block text-xs font-medium text-slate-600 mb-2">
               Message Type
@@ -405,6 +406,9 @@ export function SmsCenterView({
             >
               {SMS_TEMPLATE_DEFINITIONS.map((tpl, idx) => {
                 const active = category === tpl.id;
+                const spanFullOnOddTail =
+                  SMS_TEMPLATE_DEFINITIONS.length % 2 === 1 &&
+                  idx === SMS_TEMPLATE_DEFINITIONS.length - 1;
                 return (
                   <motion.button
                     key={tpl.id}
@@ -412,9 +416,7 @@ export function SmsCenterView({
                     whileTap={{ scale: 0.985 }}
                     onClick={() => handleCategorySelect(tpl.id)}
                     className={`rounded-lg border px-3 py-2 text-left transition-colors ${
-                      idx === SMS_TEMPLATE_DEFINITIONS.length - 1
-                        ? 'sm:col-span-2'
-                        : ''
+                      spanFullOnOddTail ? 'sm:col-span-2' : ''
                     } ${
                       active
                         ? 'border-blue-700 bg-blue-50/70 text-blue-900'

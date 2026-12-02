@@ -68,7 +68,8 @@ export type SmsCategory =
   | 'payment_reminder'
   | 'payment_confirmation'
   | 'project_update'
-  | 'update_inform';
+  | 'update_inform'
+  | 'welcome_greeting';
 
 export interface SmsLog {
   id: number;

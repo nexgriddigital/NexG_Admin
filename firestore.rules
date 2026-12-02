@@ -146,7 +146,7 @@ service cloud.firestore {
         && (data.customerId == null || isPositiveInt(data.customerId))
         && data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 160
         && data.phone is string && data.phone.size() >= 1 && data.phone.size() <= 40
-        && data.category in ['expiry_reminder', 'payment_reminder', 'payment_confirmation', 'project_update', 'update_inform']
+        && data.category in ['expiry_reminder', 'payment_reminder', 'payment_confirmation', 'project_update', 'update_inform', 'welcome_greeting']
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 1600
         && data.status in ['sent', 'logged', 'failed']
         && data.providerInfo is string && data.providerInfo.size() <= 200

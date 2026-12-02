@@ -181,6 +181,11 @@ test('SMS template interpolation populates all 5 requested categories', () => {
   });
   assert.match(informMsg, /Scheduled server maintenance Sunday 2am/);
 
+  const welcomeMsg = interpolateSmsTemplate('welcome_greeting', {
+    customerName: 'Dawit Bekele',
+  });
+  assert.match(welcomeMsg, /Welcome to Nexgrid Digital Solutions, Dawit Bekele!/);
+
   const fallbackDomainMsg = interpolateSmsTemplate('expiry_reminder', {
     customerName: 'Berekhet',
   });
@@ -194,6 +199,7 @@ test('SMS template interpolation populates all 5 requested categories', () => {
     reminderMsg,
     projMsg,
     informMsg,
+    welcomeMsg,
     fallbackDomainMsg,
   ]) {
     assert.equal(

@@ -263,7 +263,8 @@ export default function App() {
       (p) => p.customerId === customer.id
     );
     setSmsPrefill({
-      category: 'project_update',
+      category:
+        linkedPayment || linkedDomain ? 'project_update' : 'welcome_greeting',
       customerId: customer.id,
       recipientName: customer.name,
       phone: customer.phone,

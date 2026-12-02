@@ -90,6 +90,7 @@ const VALID_SMS_CATEGORIES: SmsCategory[] = [
   'payment_confirmation',
   'project_update',
   'update_inform',
+  'welcome_greeting',
 ];
 
 function clip(value: string | undefined | null, maxLen: number): string {

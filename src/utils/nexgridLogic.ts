@@ -53,6 +53,13 @@ export const SMS_TEMPLATE_DEFINITIONS: SmsTemplateDefinition[] = [
     template:
       'Hello {customer_name}, Nexgrid Digital Solutions: {custom_note}',
   },
+  {
+    id: 'welcome_greeting',
+    label: 'New Client Greeting',
+    shortDesc: 'Warm welcome SMS when onboarding a new client',
+    template:
+      'Welcome to Nexgrid Digital Solutions, {customer_name}! Thank you for partnering with us. We look forward to building something great together.',
+  },
 ];
 
 export interface SmsTemplateContext {
