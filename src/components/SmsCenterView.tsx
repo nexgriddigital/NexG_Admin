@@ -19,6 +19,7 @@ import {
 import {
   getSmsSegmentInfo,
   interpolateSmsTemplate,
+  SMS_MAX_CHARS,
   SMS_TEMPLATE_DEFINITIONS,
 } from '../utils/nexgridLogic';
 import {
@@ -254,6 +255,10 @@ export function SmsCenterView({
     }
     if (!message.trim()) {
       setError('SMS message body cannot be empty.');
+      return;
+    }
+    if (message.trim().length > SMS_MAX_CHARS) {
+      setError(`SMS message cannot exceed ${SMS_MAX_CHARS} characters.`);
       return;
     }
 
@@ -525,12 +530,14 @@ export function SmsCenterView({
               </label>
               <span
                 className={`font-mono text-xs tabular-nums ${
-                  segmentInfo.segments > 1
-                    ? 'text-amber-700 font-medium'
-                    : 'text-slate-500'
+                  message.length > SMS_MAX_CHARS
+                    ? 'text-red-700 font-medium'
+                    : message.length >= 360
+                      ? 'text-amber-700 font-medium'
+                      : 'text-slate-500'
                 }`}
               >
-                {segmentInfo.chars}/{segmentInfo.maxSingleChars} chars ·{' '}
+                {message.length}/{SMS_MAX_CHARS} chars ·{' '}
                 {segmentInfo.segments === 1
                   ? '1 SMS'
                   : `${segmentInfo.segments} SMS parts`}
@@ -540,6 +547,7 @@ export function SmsCenterView({
               id="sms-body"
               rows={5}
               required
+              maxLength={SMS_MAX_CHARS}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 leading-relaxed focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"

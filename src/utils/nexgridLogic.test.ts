@@ -19,6 +19,7 @@ import {
   normalizeSmsMsisdn,
   parsePaymentMethod,
   PAYMENT_METHOD_CHOICES,
+  SMS_MAX_CHARS,
   validateCustomerInput,
   validateDocumentInput,
   validateDomainInput,
@@ -211,9 +212,12 @@ test('SMS template interpolation populates all 5 requested categories', () => {
 });
 
 test('getSmsSegmentInfo calculates GSM-7 and Unicode SMS segments accurately', () => {
+  assert.equal(SMS_MAX_CHARS, 400);
+
   const shortGsm = getSmsSegmentInfo('Hello client, single SMS reminder.');
   assert.equal(shortGsm.encoding, 'GSM-7');
   assert.equal(shortGsm.segments, 1);
+  assert.equal(shortGsm.maxChars, 400);
 
   const twoPartGsm = getSmsSegmentInfo('a'.repeat(161));
   assert.equal(twoPartGsm.encoding, 'GSM-7');

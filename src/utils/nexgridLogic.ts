@@ -316,16 +316,25 @@ export function buildDocumentShareUrl(
 const GSM_7_BASIC_AND_EXT_CHARS =
   "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞ\x1BÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà^{}\\[~]|€";
 
+export const SMS_MAX_CHARS = 400;
+
 export interface SmsSegmentInfo {
   chars: number;
   segments: number;
   maxSingleChars: number;
+  maxChars: number;
   encoding: 'GSM-7' | 'Unicode';
 }
 
 export function getSmsSegmentInfo(text: string): SmsSegmentInfo {
   if (!text) {
-    return { chars: 0, segments: 1, maxSingleChars: 160, encoding: 'GSM-7' };
+    return {
+      chars: 0,
+      segments: 1,
+      maxSingleChars: 160,
+      maxChars: SMS_MAX_CHARS,
+      encoding: 'GSM-7',
+    };
   }
   let isGsm7 = true;
   let septets = 0;
@@ -343,6 +352,7 @@ export function getSmsSegmentInfo(text: string): SmsSegmentInfo {
       chars: septets,
       segments,
       maxSingleChars: 160,
+      maxChars: SMS_MAX_CHARS,
       encoding: 'GSM-7',
     };
   }
@@ -353,6 +363,7 @@ export function getSmsSegmentInfo(text: string): SmsSegmentInfo {
     chars,
     segments,
     maxSingleChars: 70,
+    maxChars: SMS_MAX_CHARS,
     encoding: 'Unicode',
   };
 }
