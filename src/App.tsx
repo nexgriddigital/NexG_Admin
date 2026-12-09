@@ -47,6 +47,7 @@ import { SettingsView } from './components/SettingsView';
 import { ReportsView } from './components/ReportsView';
 import { UsersView } from './components/UsersView';
 import { PublicDocumentView } from './components/PublicDocumentView';
+import { PhoenixLoader } from './components/PhoenixLoader';
 import { buildDocumentShareUrl, formatMoney } from './utils/nexgridLogic';
 
 interface NavItem {
@@ -321,13 +322,7 @@ export default function App() {
   }
 
   if (authInitializing) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
-        <p className="text-sm text-slate-500">
-          Loading Nexgrid Admin System...
-        </p>
-      </div>
-    );
+    return <PhoenixLoader message="Loading Nexgrid Admin System..." />;
   }
 
   if (authError && !currentUser) {
@@ -397,9 +392,10 @@ export default function App() {
           <div className="flex items-center gap-3 min-w-0">
             <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white">
               <img
-                src="./assets/aistudio/logo_95537d8d.jpg"
+                src="./src/assets/images/nexgrid_phoenix_logo_1796807467274.jpg"
                 alt="Nexgrid Digital Solutions logo"
-                className="h-full w-full object-cover object-center scale-[1.25]"
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-contain object-center p-0.5"
               />
             </div>
             <div className="min-w-0">
@@ -534,13 +530,20 @@ export default function App() {
 
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1440px] w-full mx-auto">
           {loadingSnapshot || !snapshot ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-              {[1, 2, 3, 4].map((n) => (
-                <div
-                  key={n}
-                  className="h-28 rounded-xl border border-slate-200 bg-white animate-pulse p-5"
-                />
-              ))}
+            <div className="space-y-6">
+              <PhoenixLoader
+                fullScreen={false}
+                message="Loading agency records..."
+                subtitle=""
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                {[1, 2, 3, 4].map((n) => (
+                  <div
+                    key={n}
+                    className="h-28 rounded-xl border border-slate-200 bg-white animate-pulse p-5"
+                  />
+                ))}
+              </div>
             </div>
           ) : (
             <AnimatePresence mode="wait">

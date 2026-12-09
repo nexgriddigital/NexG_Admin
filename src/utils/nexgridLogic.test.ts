@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   addOneYearToIsoDate,
   buildDocumentShareUrl,
+  buildPdfFilename,
   calculateDocumentTotals,
   calculateDomainDaysRemaining,
   calculateFinancialSummary,
@@ -323,6 +324,9 @@ test('document totals, invoice status, numbering, and validation work accurately
     documentLinkLabel: 'View & Accept',
   });
   assert.match(smsWithLink, /View & Accept: https:\/\/nexgrid\.example\.com\/\?doc=tok_Abc123xyz/);
+
+  assert.equal(buildPdfFilename('QT-2026-002', 'quote'), 'QT-2026-002.pdf');
+  assert.equal(buildPdfFilename('   ', 'invoice'), 'nexgrid-invoice.pdf');
 });
 
 test('payment method choices, formatting, and round-trip parsing work cleanly', () => {

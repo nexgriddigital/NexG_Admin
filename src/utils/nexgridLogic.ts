@@ -313,6 +313,15 @@ export function buildDocumentShareUrl(
   return `${cleanBase}/?doc=${encodeURIComponent(publicToken)}`;
 }
 
+export function buildPdfFilename(
+  docNumber: string,
+  docType: DocumentType
+): string {
+  const cleaned = docNumber.trim().replace(/[^a-zA-Z0-9_-]+/g, '_');
+  const base = cleaned || `nexgrid-${docType}`;
+  return `${base}.pdf`;
+}
+
 const GSM_7_BASIC_AND_EXT_CHARS =
   "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞ\x1BÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà^{}\\[~]|€";
 

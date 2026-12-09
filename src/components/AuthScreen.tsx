@@ -242,9 +242,10 @@ export function AuthScreen({
           >
             <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
               <img
-                src="./assets/aistudio/logo_95537d8d.jpg"
+                src="./src/assets/images/nexgrid_phoenix_logo_1796807467274.jpg"
                 alt="Nexgrid Digital Solutions logo"
-                className="h-full w-full object-cover object-center scale-[1.25]"
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-contain object-center p-0.5"
               />
             </div>
             <div>

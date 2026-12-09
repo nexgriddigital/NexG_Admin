@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
-import { CheckCircle2, Printer, XCircle } from 'lucide-react';
+import { CheckCircle2, Download, Printer, XCircle } from 'lucide-react';
 import type { DocumentStatus, PublicBillingDocument } from '../types';
 import { fetchPublicDocument, respondToPublicQuote } from '../api/client';
 import { formatMoney } from '../utils/nexgridLogic';
+import { downloadDocumentPdf } from '../utils/documentPdf';
+import { PhoenixLoader } from './PhoenixLoader';
 
 interface PublicDocumentViewProps {
   token: string;
@@ -62,6 +64,7 @@ export function PublicDocumentView({ token }: PublicDocumentViewProps) {
   );
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -110,12 +113,21 @@ export function PublicDocumentView({ token }: PublicDocumentViewProps) {
     }
   }
 
+  async function handleDownloadPdf() {
+    if (!doc || downloadingPdf) return;
+    setActionError(null);
+    setDownloadingPdf(true);
+    try {
+      await downloadDocumentPdf(doc);
+    } catch {
+      setActionError('Unable to generate PDF file. Please try Print instead.');
+    } finally {
+      setDownloadingPdf(false);
+    }
+  }
+
   if (loading) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-        <p className="text-sm text-slate-500">Loading document...</p>
-      </div>
-    );
+    return <PhoenixLoader message="Loading document..." />;
   }
 
   if (loadError || !doc) {
@@ -124,9 +136,10 @@ export function PublicDocumentView({ token }: PublicDocumentViewProps) {
         <div className="max-w-md w-full rounded-xl border border-slate-200 bg-white p-6 text-center space-y-3">
           <div className="mx-auto h-12 w-12 overflow-hidden rounded-xl border border-slate-200 bg-white">
             <img
-              src="./assets/aistudio/logo_95537d8d.jpg"
+              src="./src/assets/images/nexgrid_phoenix_logo_1796807467274.jpg"
               alt="Nexgrid Digital Solutions logo"
-              className="h-full w-full object-cover object-center scale-[1.25]"
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-contain object-center p-0.5"
             />
           </div>
           <h1 className="text-base font-semibold text-slate-900">
@@ -155,16 +168,28 @@ export function PublicDocumentView({ token }: PublicDocumentViewProps) {
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-          className="printable-document rounded-xl border border-slate-200 bg-white p-6 sm:p-8 space-y-6 print:!opacity-100 print:!transform-none"
+          className="printable-document relative overflow-hidden rounded-xl border border-slate-200 bg-white p-6 sm:p-8 space-y-6 print:!opacity-100 print:!transform-none"
         >
+          {doc.status === 'accepted' && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute inset-0 z-0 flex items-center justify-center overflow-hidden"
+            >
+              <div className="-rotate-[26deg] rounded-xl border-4 border-emerald-600/20 px-8 py-2.5 text-center text-4xl sm:text-5xl font-black tracking-[0.24em] text-emerald-600/15 uppercase">
+                ACCEPTED
+              </div>
+            </div>
+          )}
+
           {/* Header */}
-          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-200 pb-5">
+          <div className="relative z-10 flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-200 pb-5">
             <div className="flex items-start gap-3.5">
               <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white">
                 <img
-                  src="./assets/aistudio/logo_95537d8d.jpg"
+                  src="./src/assets/images/nexgrid_phoenix_logo_1796807467274.jpg"
                   alt="Nexgrid Digital Solutions logo"
-                  className="h-full w-full object-cover object-center scale-[1.25]"
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-contain object-center p-0.5"
                 />
               </div>
               <div>
@@ -204,7 +229,7 @@ export function PublicDocumentView({ token }: PublicDocumentViewProps) {
           </div>
 
           {/* Client & Project */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+          <div className="relative z-10 grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
             <div>
               <p className="text-xs font-medium text-slate-500">Prepared For</p>
               <p className="mt-1 font-semibold text-slate-900">
@@ -234,7 +259,7 @@ export function PublicDocumentView({ token }: PublicDocumentViewProps) {
           </div>
 
           {/* Line Items */}
-          <div className="overflow-x-auto rounded-lg border border-slate-200">
+          <div className="relative z-10 overflow-x-auto rounded-lg border border-slate-200">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
@@ -266,7 +291,7 @@ export function PublicDocumentView({ token }: PublicDocumentViewProps) {
           </div>
 
           {/* Totals & Notes */}
-          <div className="flex flex-col sm:flex-row justify-between gap-4">
+          <div className="relative z-10 flex flex-col sm:flex-row justify-between gap-4">
             <div className="text-xs text-slate-600 max-w-md">
               {doc.notes && (
                 <>
@@ -374,16 +399,29 @@ export function PublicDocumentView({ token }: PublicDocumentViewProps) {
           </AnimatePresence>
 
           {/* Client Action Footer */}
-          <div className="no-print flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5">
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.98 }}
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
-            >
-              <Printer className="h-4 w-4" />
-              <span>Print / Save PDF</span>
-            </motion.button>
+          <div className="no-print relative z-10 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5">
+            <div className="flex flex-wrap items-center gap-2">
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.98 }}
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+              >
+                <Printer className="h-4 w-4" />
+                <span>Print</span>
+              </motion.button>
+
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.98 }}
+                disabled={downloadingPdf}
+                onClick={handleDownloadPdf}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors disabled:opacity-60"
+              >
+                <Download className="h-4 w-4" />
+                <span>{downloadingPdf ? 'Downloading...' : 'Download PDF'}</span>
+              </motion.button>
+            </div>
 
             {canRespondToQuote && (
               <div className="flex flex-wrap items-center gap-2.5">

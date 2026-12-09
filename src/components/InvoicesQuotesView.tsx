@@ -4,6 +4,7 @@ import {
   ArrowRightLeft,
   Check,
   CreditCard,
+  Download,
   ExternalLink,
   Eye,
   FileText,
@@ -39,6 +40,7 @@ import {
   recordInvoicePayment,
   updateDocument,
 } from '../api/client';
+import { downloadDocumentPdf } from '../utils/documentPdf';
 import { Modal } from './Modal';
 
 interface InvoicesQuotesViewProps {
@@ -145,6 +147,7 @@ export function InvoicesQuotesView({
 
   const [deleteTarget, setDeleteTarget] = useState<BillingDocument | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const metrics = useMemo(() => {
@@ -454,6 +457,19 @@ export function InvoicesQuotesView({
       );
     } finally {
       setConverting(false);
+    }
+  }
+
+  async function handleDownloadPdf() {
+    if (!previewDoc || downloadingPdf) return;
+    setActionError(null);
+    setDownloadingPdf(true);
+    try {
+      await downloadDocumentPdf(previewDoc);
+    } catch {
+      setActionError('Unable to generate PDF file. Please try Print instead.');
+    } finally {
+      setDownloadingPdf(false);
     }
   }
 
@@ -1265,15 +1281,27 @@ export function InvoicesQuotesView({
       >
         {previewDoc && (
           <div className="space-y-5">
-            <div className="printable-document space-y-6 bg-white">
+            <div className="printable-document relative overflow-hidden space-y-6 bg-white">
+              {previewDoc.status === 'accepted' && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none select-none absolute inset-0 z-0 flex items-center justify-center overflow-hidden"
+                >
+                  <div className="-rotate-[26deg] rounded-xl border-4 border-emerald-600/20 px-8 py-2.5 text-center text-4xl sm:text-5xl font-black tracking-[0.24em] text-emerald-600/15 uppercase">
+                    ACCEPTED
+                  </div>
+                </div>
+              )}
+
               {/* Document Header */}
-              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-200 pb-5">
+              <div className="relative z-10 flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-200 pb-5">
                 <div className="flex items-start gap-3.5">
                   <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white">
                     <img
-                      src="./assets/aistudio/logo_95537d8d.jpg"
+                      src="./src/assets/images/nexgrid_phoenix_logo_1796807467274.jpg"
                       alt="Nexgrid Digital Solutions logo"
-                      className="h-full w-full object-cover object-center scale-[1.25]"
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-contain object-center p-0.5"
                     />
                   </div>
                   <div>
@@ -1305,7 +1333,7 @@ export function InvoicesQuotesView({
               </div>
 
               {/* Client & Project */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+              <div className="relative z-10 grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
                 <div>
                   <p className="text-xs font-medium text-slate-500">Billed To</p>
                   <p className="mt-1 font-semibold text-slate-900">
@@ -1332,14 +1360,16 @@ export function InvoicesQuotesView({
                   <p className="mt-1 font-semibold text-slate-900">
                     {previewDoc.title}
                   </p>
-                  <p className={`mt-1 text-xs ${statusMeta(previewDoc.status).className}`}>
-                    Status: {statusMeta(previewDoc.status).label}
-                  </p>
+                  {previewDoc.status !== 'accepted' && (
+                    <p className={`mt-1 text-xs ${statusMeta(previewDoc.status).className}`}>
+                      Status: {statusMeta(previewDoc.status).label}
+                    </p>
+                  )}
                 </div>
               </div>
 
               {/* Line Items Table */}
-              <div className="overflow-x-auto border-y border-slate-200">
+              <div className="relative z-10 overflow-x-auto border-y border-slate-200">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50/60 text-xs font-semibold text-slate-500">
@@ -1371,7 +1401,7 @@ export function InvoicesQuotesView({
               </div>
 
               {/* Totals Summary */}
-              <div className="flex flex-col sm:flex-row justify-between gap-4">
+              <div className="relative z-10 flex flex-col sm:flex-row justify-between gap-4">
                 <div className="text-xs text-slate-600 max-w-md">
                   {previewDoc.notes && (
                     <>
@@ -1494,10 +1524,20 @@ export function InvoicesQuotesView({
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
                 >
                   <Printer className="h-3.5 w-3.5" />
-                  <span>Print / Save PDF</span>
+                  <span>Print</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={downloadingPdf}
+                  onClick={handleDownloadPdf}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 transition-colors"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>{downloadingPdf ? 'Downloading...' : 'Download PDF'}</span>
                 </button>
               </div>
             </div>

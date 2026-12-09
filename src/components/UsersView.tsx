@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { KeyRound, Plus, ShieldCheck, Trash2, UserCheck, UserX } from 'lucide-react';
 import type { AppUser } from '../types';
+import { PhoenixLoader } from './PhoenixLoader';
 import {
   createUser,
   deleteUser,
@@ -178,9 +179,11 @@ export function UsersView({ currentUser }: UsersViewProps) {
 
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
         {loading ? (
-          <div className="p-8 text-center text-sm text-slate-500">
-            Loading team accounts...
-          </div>
+          <PhoenixLoader
+            fullScreen={false}
+            message="Loading team accounts..."
+            subtitle=""
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
