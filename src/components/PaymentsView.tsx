@@ -18,6 +18,7 @@ import {
   calculatePaymentSummary,
   formatMoney,
   formatPaymentMethod,
+  getCustomerProjects,
   parsePaymentMethod,
   PAYMENT_METHOD_CHOICES,
   validatePaymentInput,
@@ -47,6 +48,7 @@ export function PaymentsView({
 
   const [form, setForm] = useState({
     customerId: snapshot.customers[0]?.id ?? 0,
+    projectId: null as number | null,
     projectTitle: '',
     contractAmount: '',
     paidAmount: '',
@@ -58,6 +60,19 @@ export function PaymentsView({
     reference: '',
     notes: '',
   });
+
+  const projectMap = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const pr of snapshot.projects) {
+      map.set(pr.id, pr.name);
+    }
+    return map;
+  }, [snapshot.projects]);
+
+  const customerProjects = useMemo(
+    () => getCustomerProjects(Number(form.customerId), snapshot.projects),
+    [form.customerId, snapshot.projects]
+  );
 
   const summary = useMemo(
     () => calculatePaymentSummary(snapshot.payments),
@@ -78,11 +93,14 @@ export function PaymentsView({
   }, [snapshot.payments, search, statusFilter]);
 
   function openAddModal() {
+    const defaultCustomerId = snapshot.customers[0]?.id ?? 0;
+    const firstProj = getCustomerProjects(defaultCustomerId, snapshot.projects)[0];
     setEditingPayment(null);
     setForm({
-      customerId: snapshot.customers[0]?.id ?? 0,
-      projectTitle: '',
-      contractAmount: '',
+      customerId: defaultCustomerId,
+      projectId: firstProj?.id ?? null,
+      projectTitle: firstProj?.name ?? '',
+      contractAmount: firstProj && firstProj.budget > 0 ? String(firstProj.budget) : '',
       paidAmount: '0',
       dueDate: new Date().toISOString().slice(0, 10),
       paidDate: new Date().toISOString().slice(0, 10),
@@ -101,6 +119,7 @@ export function PaymentsView({
     setEditingPayment(p);
     setForm({
       customerId: p.customerId,
+      projectId: p.projectId ?? null,
       projectTitle: p.projectTitle,
       contractAmount: String(p.contractAmount),
       paidAmount: String(p.paidAmount),
@@ -130,6 +149,7 @@ export function PaymentsView({
 
     const payload = {
       customerId: Number(form.customerId),
+      projectId: form.projectId,
       projectTitle: form.projectTitle,
       contractAmount: Number(form.contractAmount),
       paidAmount: Number(form.paidAmount || 0),
@@ -305,6 +325,14 @@ export function PaymentsView({
                         </div>
                         <div className="text-xs text-slate-500">
                           {p.customerName}
+                          {p.projectId &&
+                            projectMap.get(p.projectId) &&
+                            projectMap.get(p.projectId) !== p.projectTitle && (
+                              <span className="text-blue-700">
+                                {' '}
+                                · {projectMap.get(p.projectId)}
+                              </span>
+                            )}
                         </div>
                       </td>
                       <td className="px-4 py-3.5 text-right font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
@@ -401,9 +429,28 @@ export function PaymentsView({
             <select
               id="pay-customer"
               value={form.customerId}
-              onChange={(e) =>
-                setForm({ ...form, customerId: Number(e.target.value) })
-              }
+              onChange={(e) => {
+                const nextCustomerId = Number(e.target.value);
+                const nextProjects = getCustomerProjects(
+                  nextCustomerId,
+                  snapshot.projects
+                );
+                const firstProj = nextProjects[0] ?? null;
+                setForm({
+                  ...form,
+                  customerId: nextCustomerId,
+                  projectId: firstProj?.id ?? null,
+                  projectTitle: firstProj
+                    ? firstProj.name
+                    : editingPayment
+                      ? form.projectTitle
+                      : '',
+                  contractAmount:
+                    !form.contractAmount && firstProj && firstProj.budget > 0
+                      ? String(firstProj.budget)
+                      : form.contractAmount,
+                });
+              }}
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
             >
               {snapshot.customers.map((c) => (
@@ -413,6 +460,47 @@ export function PaymentsView({
               ))}
             </select>
           </div>
+
+          {customerProjects.length > 0 && (
+            <div>
+              <label
+                htmlFor="pay-project-select"
+                className="block text-sm font-medium text-slate-700 mb-1"
+              >
+                Linked Customer Project
+              </label>
+              <select
+                id="pay-project-select"
+                value={form.projectId ?? ''}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (!val) {
+                    setForm({ ...form, projectId: null });
+                    return;
+                  }
+                  const pid = Number(val);
+                  const chosen = customerProjects.find((pr) => pr.id === pid);
+                  setForm({
+                    ...form,
+                    projectId: pid,
+                    projectTitle: chosen ? chosen.name : form.projectTitle,
+                    contractAmount:
+                      !form.contractAmount && chosen && chosen.budget > 0
+                        ? String(chosen.budget)
+                        : form.contractAmount,
+                  });
+                }}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+              >
+                <option value="">-- Custom / Unlinked Title --</option>
+                {customerProjects.map((pr) => (
+                  <option key={pr.id} value={pr.id}>
+                    {pr.name} ({pr.status.replace('_', ' ')})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div>
             <label

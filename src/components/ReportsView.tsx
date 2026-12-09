@@ -135,13 +135,15 @@ export function ReportsView({
         snapshot.customers,
         filtered.payments,
         snapshot.domains,
-        filtered.documents
+        filtered.documents,
+        snapshot.projects
       ),
     [
       snapshot.customers,
       filtered.payments,
       snapshot.domains,
       filtered.documents,
+      snapshot.projects,
     ]
   );
 

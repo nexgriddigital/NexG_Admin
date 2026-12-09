@@ -5,6 +5,7 @@ import type {
   DomainRecord,
   Expense,
   Payment,
+  Project,
   SmsCategory,
   SmsLog,
 } from '../types';
@@ -635,15 +636,31 @@ export function buildClientRevenueReport(
   customers: Customer[],
   payments: Payment[],
   domains: DomainRecord[],
-  documents: BillingDocument[]
+  documents: BillingDocument[],
+  projects: Project[] = []
 ): ClientRevenueReportData {
   let totalCollected = 0;
   let totalOutstanding = 0;
 
   const baseRows = customers.map((customer) => {
+    const custProjects = projects.filter((p) => p.customerId === customer.id);
     const custPayments = payments.filter((p) => p.customerId === customer.id);
     const custDomains = domains.filter((d) => d.customerId === customer.id);
     const custDocs = documents.filter((d) => d.customerId === customer.id);
+
+    const explicitProjectIds = new Set(custProjects.map((p) => p.id));
+    const explicitNames = new Set(
+      custProjects.map((p) => p.name.trim().toLowerCase())
+    );
+    const unlinkedLegacyTitles = new Set<string>();
+    for (const p of custPayments) {
+      if (p.projectId && explicitProjectIds.has(p.projectId)) continue;
+      const norm = p.projectTitle.trim().toLowerCase();
+      if (norm && !explicitNames.has(norm)) {
+        unlinkedLegacyTitles.add(norm);
+      }
+    }
+    const projectCount = custProjects.length + unlinkedLegacyTitles.size;
 
     let contractedTotal = 0;
     let collectedTotal = 0;
@@ -657,7 +674,7 @@ export function buildClientRevenueReport(
 
     return {
       customer,
-      projectCount: custPayments.length,
+      projectCount,
       domainCount: custDomains.length,
       quoteCount: custDocs.filter((d) => d.docType === 'quote').length,
       invoiceCount: custDocs.filter((d) => d.docType === 'invoice').length,
@@ -986,7 +1003,8 @@ export function buildReportCsv(
       snapshot.customers,
       filtered.payments,
       snapshot.domains,
-      filtered.documents
+      filtered.documents,
+      snapshot.projects
     );
     const headers = [
       'Client Name',

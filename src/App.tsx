@@ -4,6 +4,7 @@ import {
   BarChart3,
   CreditCard,
   FileText,
+  FolderKanban,
   Globe,
   LayoutDashboard,
   LogOut,
@@ -23,6 +24,7 @@ import type {
   Customer,
   DomainRecord,
   Payment,
+  Project,
 } from './types';
 import {
   ensureInitialAgencyDataSeeded,
@@ -34,6 +36,7 @@ import {
 import { auth } from './lib/firebase';
 import { AuthScreen } from './components/AuthScreen';
 import { CustomersView } from './components/CustomersView';
+import { ProjectsView } from './components/ProjectsView';
 import { DomainsView } from './components/DomainsView';
 import { ExpensesView } from './components/ExpensesView';
 import { InvoicesQuotesView } from './components/InvoicesQuotesView';
@@ -60,6 +63,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'customers', label: 'Customers', icon: Users },
+  { id: 'projects', label: 'Projects', icon: FolderKanban },
   { id: 'payments', label: 'Payments', icon: CreditCard },
   { id: 'invoices', label: 'Quotes & Invoices', icon: FileText },
   { id: 'domains', label: 'Domain Expiry', icon: Globe },
@@ -178,6 +182,7 @@ export default function App() {
   useEffect(() => {
     if (!currentUser || publicDocToken) return;
     if (
+      activeTab === 'projects' ||
       activeTab === 'invoices' ||
       activeTab === 'overview' ||
       activeTab === 'reports'
@@ -230,6 +235,8 @@ export default function App() {
     setSmsPrefill({
       category: 'expiry_reminder',
       customerId: domain.customerId,
+      projectId: domain.projectId ?? null,
+      domainId: domain.id,
       recipientName: domain.customerName,
       phone: domain.customerPhone,
       domain: domain.domainName,
@@ -246,6 +253,7 @@ export default function App() {
     setSmsPrefill({
       category,
       customerId: payment.customerId,
+      projectId: payment.projectId ?? null,
       recipientName: payment.customerName,
       phone: payment.customerPhone,
       projectName: payment.projectTitle,
@@ -256,26 +264,72 @@ export default function App() {
     setActiveTab('sms');
   }
 
-  function handleOpenSmsForCustomer(customer: Customer) {
-    const linkedDomain = snapshot?.domains.find(
-      (d) => d.customerId === customer.id
-    );
-    const linkedPayment = snapshot?.payments.find(
-      (p) => p.customerId === customer.id
-    );
+  function handleOpenSmsForCustomer(
+    customer: Customer,
+    projectId?: number | null
+  ) {
+    const selectedProject =
+      projectId != null
+        ? snapshot?.projects.find(
+            (pr) => pr.id === projectId && pr.customerId === customer.id
+          )
+        : snapshot?.projects.find((pr) => pr.customerId === customer.id);
+
+    const linkedDomain =
+      (selectedProject &&
+        snapshot?.domains.find(
+          (d) => d.customerId === customer.id && d.projectId === selectedProject.id
+        )) ||
+      snapshot?.domains.find((d) => d.customerId === customer.id);
+
+    const linkedPayment =
+      (selectedProject &&
+        snapshot?.payments.find(
+          (p) =>
+            p.customerId === customer.id &&
+            (p.projectId === selectedProject.id ||
+              p.projectTitle.trim().toLowerCase() ===
+                selectedProject.name.trim().toLowerCase())
+        )) ||
+      snapshot?.payments.find((p) => p.customerId === customer.id);
+
     setSmsPrefill({
       category:
-        linkedPayment || linkedDomain ? 'project_update' : 'welcome_greeting',
+        selectedProject || linkedPayment || linkedDomain
+          ? 'project_update'
+          : 'welcome_greeting',
       customerId: customer.id,
+      projectId: selectedProject?.id ?? null,
+      domainId: linkedDomain?.id ?? null,
       recipientName: customer.name,
       phone: customer.phone,
       domain: linkedDomain?.domainName,
       expiryDate: linkedDomain?.expiryDate,
-      projectName: linkedPayment?.projectTitle,
+      renewalFee: linkedDomain?.renewalFee,
+      projectName: selectedProject?.name || linkedPayment?.projectTitle,
       amountDue: linkedPayment
         ? Math.max(0, linkedPayment.contractAmount - linkedPayment.paidAmount)
         : 0,
       amountPaid: linkedPayment?.paidAmount ?? 0,
+      dueDate: linkedPayment?.dueDate || selectedProject?.deadlineDate,
+    });
+    setActiveTab('sms');
+  }
+
+  function handleQuickSmsFromProject(project: Project) {
+    const customer = snapshot?.customers.find((c) => c.id === project.customerId);
+    if (customer) {
+      handleOpenSmsForCustomer(customer, project.id);
+      return;
+    }
+    setSmsPrefill({
+      category: 'project_update',
+      customerId: project.customerId,
+      projectId: project.id,
+      recipientName: project.customerName || 'Client',
+      phone: project.customerPhone || '',
+      projectName: project.name,
+      dueDate: project.deadlineDate,
     });
     setActiveTab('sms');
   }
@@ -292,6 +346,7 @@ export default function App() {
       setSmsPrefill({
         category: 'update_inform',
         customerId: doc.customerId,
+        projectId: doc.projectId ?? null,
         recipientName: doc.customerName,
         phone: doc.customerPhone,
         projectName: `${doc.title} (${doc.docNumber})`,
@@ -304,6 +359,7 @@ export default function App() {
       setSmsPrefill({
         category: balance <= 0 ? 'payment_confirmation' : 'payment_reminder',
         customerId: doc.customerId,
+        projectId: doc.projectId ?? null,
         recipientName: doc.customerName,
         phone: doc.customerPhone,
         projectName: `${doc.title} (${doc.docNumber})`,
@@ -568,6 +624,14 @@ export default function App() {
                     snapshot={snapshot}
                     onSnapshotChange={setSnapshot}
                     onOpenSmsForCustomer={handleOpenSmsForCustomer}
+                  />
+                )}
+
+                {activeTab === 'projects' && (
+                  <ProjectsView
+                    snapshot={snapshot}
+                    onSnapshotChange={setSnapshot}
+                    onOpenSmsForProject={handleQuickSmsFromProject}
                   />
                 )}
 

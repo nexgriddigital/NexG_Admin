@@ -29,6 +29,27 @@ export interface Customer {
   createdAt: string;
 }
 
+export type ProjectStatus =
+  | 'planning'
+  | 'active'
+  | 'on_hold'
+  | 'completed'
+  | 'cancelled';
+
+export interface Project {
+  id: number;
+  customerId: number;
+  customerName?: string;
+  customerPhone?: string;
+  name: string;
+  status: ProjectStatus;
+  budget: number;
+  startDate: string;
+  deadlineDate: string;
+  description: string;
+  createdAt: string;
+}
+
 export type PaymentStatus = 'paid' | 'partial' | 'pending' | 'overdue';
 
 export interface Payment {
@@ -36,6 +57,7 @@ export interface Payment {
   customerId: number;
   customerName?: string;
   customerPhone?: string;
+  projectId?: number | null;
   projectTitle: string;
   contractAmount: number;
   paidAmount: number;
@@ -53,6 +75,7 @@ export interface DomainRecord {
   customerId: number;
   customerName?: string;
   customerPhone?: string;
+  projectId?: number | null;
   domainName: string;
   registrar: string;
   registrationDate: string;
@@ -93,6 +116,7 @@ export interface Expense {
   amount: number;
   expenseDate: string;
   vendorOrRecipient: string;
+  projectId?: number | null;
   projectRef: string;
   notes: string;
   createdAt: string;
@@ -126,6 +150,7 @@ export interface BillingDocument {
   customerEmail?: string;
   customerAddress?: string;
   customerCompany?: string;
+  projectId?: number | null;
   title: string;
   issueDate: string;
   dueOrValidDate: string;
@@ -170,6 +195,7 @@ export interface PublicBillingDocument {
 
 export interface AgencySnapshot {
   customers: Customer[];
+  projects: Project[];
   payments: Payment[];
   domains: DomainRecord[];
   expenses: Expense[];

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addOneYearToIsoDate,
+  buildCustomerProjectPortfolio,
   buildDocumentShareUrl,
   buildPdfFilename,
   calculateDocumentTotals,
@@ -14,7 +15,9 @@ import {
   formatMoney,
   formatPaymentMethod,
   generateNextDocumentNumber,
+  getCustomerProjects,
   getDomainExpiryStatus,
+  getProjectStatusLabel,
   getSmsSegmentInfo,
   interpolateSmsTemplate,
   normalizeSmsMsisdn,
@@ -26,6 +29,7 @@ import {
   validateDomainInput,
   validateExpenseInput,
   validatePaymentInput,
+  validateProjectInput,
 } from './nexgridLogic';
 import {
   GOOGLE_APPS_SCRIPT_OTP_TEMPLATE,
@@ -42,7 +46,7 @@ import {
   isValidSmsRelayUrl,
   sanitizeSmsDialNumber,
 } from './smsGatewayLogic';
-import type { Expense, Payment } from '../types';
+import type { AgencySnapshot, Expense, Payment } from '../types';
 
 test('domain expiry calculations classify expired, critical, expiring_soon, and healthy', () => {
   const ref = new Date('2026-11-29T12:00:00Z');
@@ -453,4 +457,156 @@ test('smsGatewayLogic builds safe sms: URIs, validates Apps Script URLs, and for
   assert.match(GOOGLE_APPS_SCRIPT_SMS_TEMPLATE, /AFROMESSAGE/);
 });
 
+test('multi-project portfolio supports multiple explicit projects per customer plus legacy records', () => {
+  assert.ok(validateProjectInput({ customerId: 0, name: 'Site', budget: 100 }));
+  assert.ok(validateProjectInput({ customerId: 1, name: '   ', budget: 100 }));
+  assert.ok(validateProjectInput({ customerId: 1, name: 'Site', budget: -10 }));
+  assert.equal(validateProjectInput({ customerId: 1, name: 'Site', budget: 0 }), null);
+  assert.equal(getProjectStatusLabel('on_hold'), 'On Hold');
+
+  const snapshotSlice: Pick<
+    AgencySnapshot,
+    'projects' | 'payments' | 'domains' | 'documents' | 'expenses'
+  > = {
+    projects: [
+      {
+        id: 10,
+        customerId: 1,
+        name: 'Website Redesign',
+        status: 'completed',
+        budget: 2000,
+        startDate: '2026-10-01',
+        deadlineDate: '2026-10-30',
+        description: '',
+        createdAt: '2026-10-01',
+      },
+      {
+        id: 11,
+        customerId: 1,
+        name: 'Mobile Companion App',
+        status: 'active',
+        budget: 3500,
+        startDate: '2026-11-10',
+        deadlineDate: '2026-12-20',
+        description: '',
+        createdAt: '2026-11-10',
+      },
+    ],
+    payments: [
+      {
+        id: 101,
+        customerId: 1,
+        projectId: 10,
+        projectTitle: 'Website Redesign',
+        contractAmount: 2000,
+        paidAmount: 2000,
+        dueDate: '2026-10-30',
+        paidDate: '2026-10-28',
+        method: 'Cash',
+        reference: '',
+        notes: '',
+        status: 'paid',
+        createdAt: '2026-10-01',
+      },
+      {
+        id: 102,
+        customerId: 1,
+        projectId: 11,
+        projectTitle: 'Mobile Companion App',
+        contractAmount: 3500,
+        paidAmount: 1500,
+        dueDate: '2026-12-20',
+        paidDate: '2026-11-15',
+        method: 'Telebirr',
+        reference: '',
+        notes: '',
+        status: 'partial',
+        createdAt: '2026-11-15',
+      },
+      {
+        id: 103,
+        customerId: 1,
+        projectId: null,
+        projectTitle: 'Legacy Maintenance Retainer',
+        contractAmount: 500,
+        paidAmount: 500,
+        dueDate: '2026-09-01',
+        paidDate: '2026-09-01',
+        method: 'Cash',
+        reference: '',
+        notes: '',
+        status: 'paid',
+        createdAt: '2026-09-01',
+      },
+    ],
+    domains: [
+      {
+        id: 201,
+        customerId: 1,
+        projectId: 10,
+        domainName: 'client.et',
+        registrar: 'Ethio Telecom',
+        registrationDate: '2026-01-01',
+        expiryDate: '2027-01-01',
+        renewalFee: 35,
+        autoRenew: false,
+        notes: '',
+        createdAt: '2026-01-01',
+      },
+    ],
+    documents: [
+      {
+        id: 301,
+        docType: 'quote',
+        docNumber: 'QT-2026-010',
+        customerId: 1,
+        projectId: 11,
+        title: 'Mobile Companion App',
+        issueDate: '2026-11-10',
+        dueOrValidDate: '2026-11-24',
+        status: 'accepted',
+        baseStatus: 'accepted',
+        discountAmount: 0,
+        taxRate: 0,
+        paidAmount: 0,
+        subtotal: 3500,
+        taxAmount: 0,
+        totalAmount: 3500,
+        notes: '',
+        items: [{ description: 'Mobile App', quantity: 1, unitPrice: 3500 }],
+        createdAt: '2026-11-10',
+      },
+    ],
+    expenses: [
+      {
+        id: 401,
+        category: 'cogs',
+        title: 'App Store Dev Account',
+        amount: 250,
+        expenseDate: '2026-11-12',
+        vendorOrRecipient: 'Apple',
+        projectId: 11,
+        projectRef: 'Mobile Companion App',
+        notes: '',
+        createdAt: '2026-11-12',
+      },
+    ],
+  };
+
+  assert.equal(getCustomerProjects(1, snapshotSlice.projects).length, 2);
+
+  const portfolio = buildCustomerProjectPortfolio(1, snapshotSlice);
+  assert.equal(portfolio.length, 3);
+  assert.equal(portfolio[0].projectId, 10);
+  assert.equal(portfolio[0].domainCount, 1);
+  assert.equal(portfolio[0].paidAmount, 2000);
+
+  assert.equal(portfolio[1].projectId, 11);
+  assert.equal(portfolio[1].quoteCount, 1);
+  assert.equal(portfolio[1].expenseTotal, 250);
+  assert.equal(portfolio[1].outstandingAmount, 2000);
+
+  assert.equal(portfolio[2].isLegacyDerived, true);
+  assert.equal(portfolio[2].name, 'Legacy Maintenance Retainer');
+});
 

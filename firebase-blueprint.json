@@ -39,6 +39,38 @@
       },
       "required": ["id", "name", "phone", "email", "address", "company", "notes", "status", "createdAt", "updatedAt"]
     },
+    "Project": {
+      "title": "Project",
+      "description": "Client project belonging to a Customer (one customer may have multiple projects).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "customerId": { "type": "number" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "status": {
+          "type": "string",
+          "enum": ["planning", "active", "on_hold", "completed", "cancelled"]
+        },
+        "budget": { "type": "number" },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "deadlineDate": { "type": "string", "maxLength": 20 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "customerId",
+        "name",
+        "status",
+        "budget",
+        "startDate",
+        "deadlineDate",
+        "description",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "Payment": {
       "title": "Payment",
       "description": "Customer contract payment ledger entry.",
@@ -46,6 +78,7 @@
       "properties": {
         "id": { "type": "number" },
         "customerId": { "type": "number" },
+        "projectId": { "type": "number", "description": "Optional linked Project ID." },
         "projectTitle": { "type": "string", "minLength": 1, "maxLength": 200 },
         "contractAmount": { "type": "number" },
         "paidAmount": { "type": "number" },
@@ -79,6 +112,7 @@
       "properties": {
         "id": { "type": "number" },
         "customerId": { "type": "number" },
+        "projectId": { "type": "number", "description": "Optional linked Project ID." },
         "domainName": { "type": "string", "minLength": 3, "maxLength": 255 },
         "registrar": { "type": "string", "maxLength": 120 },
         "registrationDate": { "type": "string", "maxLength": 20 },
@@ -114,6 +148,7 @@
         "amount": { "type": "number" },
         "expenseDate": { "type": "string", "minLength": 4, "maxLength": 20 },
         "vendorOrRecipient": { "type": "string", "maxLength": 160 },
+        "projectId": { "type": "number", "description": "Optional linked Project ID." },
         "projectRef": { "type": "string", "maxLength": 200 },
         "notes": { "type": "string", "maxLength": 2000 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -184,6 +219,7 @@
         "docType": { "type": "string", "enum": ["quote", "invoice"] },
         "docNumber": { "type": "string", "minLength": 1, "maxLength": 60 },
         "customerId": { "type": "number" },
+        "projectId": { "type": "number", "description": "Optional linked Project ID." },
         "title": { "type": "string", "minLength": 1, "maxLength": 200 },
         "issueDate": { "type": "string", "minLength": 4, "maxLength": 20 },
         "dueOrValidDate": { "type": "string", "maxLength": 20 },
@@ -342,6 +378,10 @@
     "/customers/{customerId}": {
       "schema": { "$ref": "#/entities/Customer" },
       "description": "Agency customer directory."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Customer projects supporting multiple distinct projects per customer."
     },
     "/payments/{paymentId}": {
       "schema": { "$ref": "#/entities/Payment" },

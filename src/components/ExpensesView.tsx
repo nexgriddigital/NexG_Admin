@@ -37,9 +37,18 @@ export function ExpensesView({
     amount: '',
     expenseDate: new Date().toISOString().slice(0, 10),
     vendorOrRecipient: '',
+    projectId: null as number | null,
     projectRef: '',
     notes: '',
   });
+
+  const customerMap = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const c of snapshot.customers) {
+      map.set(c.id, c.name);
+    }
+    return map;
+  }, [snapshot.customers]);
 
   const fin = useMemo(
     () => calculateFinancialSummary(snapshot.payments, snapshot.expenses),
@@ -70,6 +79,7 @@ export function ExpensesView({
       expenseDate: new Date().toISOString().slice(0, 10),
       vendorOrRecipient:
         defaultCategory === 'drawings' ? 'Amanueal Getahun' : '',
+      projectId: null,
       projectRef: '',
       notes: '',
     });
@@ -85,6 +95,7 @@ export function ExpensesView({
       amount: String(exp.amount),
       expenseDate: exp.expenseDate,
       vendorOrRecipient: exp.vendorOrRecipient,
+      projectId: exp.projectId ?? null,
       projectRef: exp.projectRef,
       notes: exp.notes,
     });
@@ -100,6 +111,7 @@ export function ExpensesView({
       amount: Number(form.amount),
       expenseDate: form.expenseDate,
       vendorOrRecipient: form.vendorOrRecipient,
+      projectId: form.projectId,
       projectRef: form.projectRef,
       notes: form.notes,
     };
@@ -486,6 +498,43 @@ export function ExpensesView({
               />
             </div>
           </div>
+
+          {snapshot.projects.length > 0 && (
+            <div>
+              <label
+                htmlFor="exp-project-select"
+                className="block text-sm font-medium text-slate-700 mb-1"
+              >
+                Link to Customer Project (Optional)
+              </label>
+              <select
+                id="exp-project-select"
+                value={form.projectId ?? ''}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (!val) {
+                    setForm({ ...form, projectId: null });
+                    return;
+                  }
+                  const pid = Number(val);
+                  const chosen = snapshot.projects.find((pr) => pr.id === pid);
+                  setForm({
+                    ...form,
+                    projectId: pid,
+                    projectRef: chosen ? chosen.name : form.projectRef,
+                  });
+                }}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+              >
+                <option value="">-- Shared / Manual Reference --</option>
+                {snapshot.projects.map((pr) => (
+                  <option key={pr.id} value={pr.id}>
+                    {pr.name} — {pr.customerName || customerMap.get(pr.customerId) || 'Client'}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div>
             <label

@@ -8,19 +8,27 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
-import type { AgencySnapshot, Customer } from '../types';
+import type { AgencySnapshot, Customer, ProjectStatus } from '../types';
 import {
   createCustomer,
+  createProject,
   deleteCustomer,
   updateCustomer,
 } from '../api/client';
-import { formatMoney, validateCustomerInput } from '../utils/nexgridLogic';
+import {
+  buildCustomerProjectPortfolio,
+  formatMoney,
+  getProjectStatusLabel,
+  PROJECT_STATUS_OPTIONS,
+  validateCustomerInput,
+  validateProjectInput,
+} from '../utils/nexgridLogic';
 import { Modal } from './Modal';
 
 interface CustomersViewProps {
   snapshot: AgencySnapshot;
   onSnapshotChange: (next: AgencySnapshot) => void;
-  onOpenSmsForCustomer: (customer: Customer) => void;
+  onOpenSmsForCustomer: (customer: Customer, projectId?: number | null) => void;
 }
 
 const EMPTY_FORM = {
@@ -31,6 +39,15 @@ const EMPTY_FORM = {
   company: '',
   notes: '',
   status: 'active' as 'active' | 'inactive',
+};
+
+const EMPTY_PROJECT_FORM = {
+  name: '',
+  status: 'active' as ProjectStatus,
+  budget: '',
+  startDate: new Date().toISOString().slice(0, 10),
+  deadlineDate: '',
+  description: '',
 };
 
 export function CustomersView({
@@ -46,6 +63,12 @@ export function CustomersView({
   const [form, setForm] = useState(EMPTY_FORM);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const [projectModalCustomer, setProjectModalCustomer] =
+    useState<Customer | null>(null);
+  const [projectForm, setProjectForm] = useState(EMPTY_PROJECT_FORM);
+  const [projectError, setProjectError] = useState<string | null>(null);
+  const [savingProject, setSavingProject] = useState(false);
 
   const filteredCustomers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -82,6 +105,49 @@ export function CustomersView({
     });
     setFormError(null);
     setModalOpen(true);
+  }
+
+  function openAddProjectForCustomer(c: Customer) {
+    setProjectModalCustomer(c);
+    setProjectForm({
+      ...EMPTY_PROJECT_FORM,
+      startDate: new Date().toISOString().slice(0, 10),
+    });
+    setProjectError(null);
+  }
+
+  async function handleSaveProjectForCustomer(e: React.FormEvent) {
+    e.preventDefault();
+    if (!projectModalCustomer) return;
+
+    const payload = {
+      customerId: projectModalCustomer.id,
+      name: projectForm.name.trim(),
+      status: projectForm.status,
+      budget: Number(projectForm.budget || 0),
+      startDate: projectForm.startDate,
+      deadlineDate: projectForm.deadlineDate,
+      description: projectForm.description.trim(),
+    };
+    const err = validateProjectInput(payload);
+    if (err) {
+      setProjectError(err);
+      return;
+    }
+
+    setSavingProject(true);
+    setProjectError(null);
+    try {
+      const next = await createProject(payload);
+      onSnapshotChange(next);
+      setProjectModalCustomer(null);
+    } catch (error) {
+      setProjectError(
+        error instanceof Error ? error.message : 'Unable to create project.'
+      );
+    } finally {
+      setSavingProject(false);
+    }
   }
 
   async function handleSave(e: React.FormEvent) {
@@ -124,15 +190,22 @@ export function CustomersView({
   }
 
   function getCustomerMetrics(customerId: number) {
+    const portfolio = buildCustomerProjectPortfolio(customerId, snapshot);
     const domains = snapshot.domains.filter((d) => d.customerId === customerId);
     const payments = snapshot.payments.filter((p) => p.customerId === customerId);
+    const documents = snapshot.documents.filter(
+      (d) => d.customerId === customerId
+    );
     const totalContract = payments.reduce((sum, p) => sum + p.contractAmount, 0);
     const totalPaid = payments.reduce((sum, p) => sum + p.paidAmount, 0);
     return {
+      projectCount: portfolio.length,
+      portfolio,
       domainCount: domains.length,
       outstanding: Math.max(0, totalContract - totalPaid),
       domains,
       payments,
+      documents,
     };
   }
 
@@ -214,6 +287,7 @@ export function CustomersView({
                   <th className="px-5 py-3">Name & Company</th>
                   <th className="px-4 py-3">Phone & Email</th>
                   <th className="px-4 py-3">Address</th>
+                  <th className="px-4 py-3 text-right">Projects</th>
                   <th className="px-4 py-3 text-right">Domains</th>
                   <th className="px-4 py-3 text-right">Balance Due</th>
                   <th className="px-4 py-3">Status</th>
@@ -246,6 +320,17 @@ export function CustomersView({
                       </td>
                       <td className="px-4 py-3.5 text-xs text-slate-600 max-w-[240px]">
                         <span className="line-clamp-2">{c.address}</span>
+                      </td>
+                      <td className="px-4 py-3.5 text-right font-mono text-xs tabular-nums">
+                        <span
+                          className={
+                            m.projectCount > 1
+                              ? 'font-semibold text-blue-700'
+                              : 'text-slate-700'
+                          }
+                        >
+                          {m.projectCount}
+                        </span>
                       </td>
                       <td className="px-4 py-3.5 text-right font-mono text-xs text-slate-700 tabular-nums">
                         {m.domainCount}
@@ -526,6 +611,81 @@ export function CustomersView({
                 </div>
 
                 <div>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      Projects ({m.portfolio.length})
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => openAddProjectForCustomer(viewingCustomer)}
+                      className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Add Project</span>
+                    </button>
+                  </div>
+                  {m.portfolio.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      No projects assigned to this customer yet.
+                    </p>
+                  ) : (
+                    <ul className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
+                      {m.portfolio.map((item) => {
+                        const docCount = item.quoteCount + item.invoiceCount;
+                        return (
+                          <li
+                            key={item.key}
+                            className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-900">
+                                {item.name}
+                              </div>
+                              <div className="text-slate-500">
+                                {getProjectStatusLabel(item.status)} ·{' '}
+                                {item.paymentCount} pay · {docCount} doc ·{' '}
+                                {item.domainCount} domain
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2.5 shrink-0">
+                              <div className="text-right font-mono tabular-nums">
+                                <div className="font-semibold text-slate-900">
+                                  {formatMoney(
+                                    item.contractedAmount || item.budget
+                                  )}
+                                </div>
+                                {item.outstandingAmount > 0 && (
+                                  <div className="text-amber-700">
+                                    Due {formatMoney(item.outstandingAmount)}
+                                  </div>
+                                )}
+                              </div>
+                              {item.projectId !== null && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onOpenSmsForCustomer(
+                                      viewingCustomer,
+                                      item.projectId
+                                    );
+                                    setViewingCustomer(null);
+                                  }}
+                                  aria-label={`Send SMS for project ${item.name}`}
+                                  title="Send SMS for this project"
+                                  className="rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50 hover:text-blue-700"
+                                >
+                                  <MessageSquare className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+
+                <div>
                   <h3 className="text-sm font-semibold text-slate-900 mb-2">
                     Linked Domains ({m.domains.length})
                   </h3>
@@ -545,6 +705,37 @@ export function CustomersView({
                           </span>
                           <span className="font-mono text-slate-500 tabular-nums">
                             Expires {d.expiryDate}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900 mb-2">
+                    Quotes &amp; Invoices ({m.documents.length})
+                  </h3>
+                  {m.documents.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      No quotes or invoices issued yet.
+                    </p>
+                  ) : (
+                    <ul className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
+                      {m.documents.map((doc) => (
+                        <li
+                          key={doc.id}
+                          className="flex items-center justify-between px-3.5 py-2 text-xs"
+                        >
+                          <span className="truncate mr-2">
+                            <span className="font-mono font-semibold text-slate-900">
+                              {doc.docNumber}
+                            </span>{' '}
+                            <span className="text-slate-600">· {doc.title}</span>
+                          </span>
+                          <span className="font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                            {formatMoney(doc.totalAmount)} (
+                            {doc.status.toUpperCase()})
                           </span>
                         </li>
                       ))}
@@ -596,6 +787,169 @@ export function CustomersView({
               </div>
             );
           })()}
+      </Modal>
+
+      {/* Quick Add Project Modal for Viewing Customer */}
+      <Modal
+        open={Boolean(projectModalCustomer)}
+        onClose={() => setProjectModalCustomer(null)}
+        title={`Add Project for ${projectModalCustomer?.name || ''}`}
+        subtitle="Create an additional project under this customer account."
+      >
+        <form onSubmit={handleSaveProjectForCustomer} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="cust-proj-name"
+                className="block text-sm font-medium text-slate-700 mb-1"
+              >
+                Project Name *
+              </label>
+              <input
+                id="cust-proj-name"
+                type="text"
+                required
+                value={projectForm.name}
+                onChange={(e) =>
+                  setProjectForm({ ...projectForm, name: e.target.value })
+                }
+                placeholder="e.g. Mobile App Build"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="cust-proj-status"
+                className="block text-sm font-medium text-slate-700 mb-1"
+              >
+                Status
+              </label>
+              <select
+                id="cust-proj-status"
+                value={projectForm.status}
+                onChange={(e) =>
+                  setProjectForm({
+                    ...projectForm,
+                    status: e.target.value as ProjectStatus,
+                  })
+                }
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+              >
+                {PROJECT_STATUS_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label
+                htmlFor="cust-proj-budget"
+                className="block text-sm font-medium text-slate-700 mb-1"
+              >
+                Budget (ETB)
+              </label>
+              <input
+                id="cust-proj-budget"
+                type="number"
+                min="0"
+                step="0.01"
+                value={projectForm.budget}
+                onChange={(e) =>
+                  setProjectForm({ ...projectForm, budget: e.target.value })
+                }
+                placeholder="0.00"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-900 focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="cust-proj-start"
+                className="block text-sm font-medium text-slate-700 mb-1"
+              >
+                Start Date
+              </label>
+              <input
+                id="cust-proj-start"
+                type="date"
+                value={projectForm.startDate}
+                onChange={(e) =>
+                  setProjectForm({ ...projectForm, startDate: e.target.value })
+                }
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-900 focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="cust-proj-deadline"
+                className="block text-sm font-medium text-slate-700 mb-1"
+              >
+                Deadline
+              </label>
+              <input
+                id="cust-proj-deadline"
+                type="date"
+                value={projectForm.deadlineDate}
+                onChange={(e) =>
+                  setProjectForm({
+                    ...projectForm,
+                    deadlineDate: e.target.value,
+                  })
+                }
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-900 focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="cust-proj-desc"
+              className="block text-sm font-medium text-slate-700 mb-1"
+            >
+              Description
+            </label>
+            <textarea
+              id="cust-proj-desc"
+              rows={2}
+              value={projectForm.description}
+              onChange={(e) =>
+                setProjectForm({ ...projectForm, description: e.target.value })
+              }
+              placeholder="Deliverables or scope summary..."
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+            />
+          </div>
+
+          {projectError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+            >
+              {projectError}
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setProjectModalCustomer(null)}
+              className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={savingProject}
+              className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+            >
+              {savingProject ? 'Creating...' : 'Create Project'}
+            </button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

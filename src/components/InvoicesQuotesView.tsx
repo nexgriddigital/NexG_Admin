@@ -30,6 +30,7 @@ import {
   formatMoney,
   formatPaymentMethod,
   generateNextDocumentNumber,
+  getCustomerProjects,
   PAYMENT_METHOD_CHOICES,
   validateDocumentInput,
 } from '../utils/nexgridLogic';
@@ -55,6 +56,7 @@ interface DocumentFormState {
   docType: DocumentType;
   docNumber: string;
   customerId: string;
+  projectId: number | null;
   title: string;
   issueDate: string;
   dueOrValidDate: string;
@@ -108,6 +110,7 @@ export function InvoicesQuotesView({
     docType: 'invoice',
     docNumber: '',
     customerId: '',
+    projectId: null,
     title: '',
     issueDate: todayIso(),
     dueOrValidDate: plusDaysIso(14),
@@ -224,15 +227,29 @@ export function InvoicesQuotesView({
     Number(form.taxRate) || 0
   );
 
+  const projectMap = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const pr of snapshot.projects) {
+      map.set(pr.id, pr.name);
+    }
+    return map;
+  }, [snapshot.projects]);
+
+  const customerProjects = useMemo(
+    () => getCustomerProjects(Number(form.customerId), snapshot.projects),
+    [form.customerId, snapshot.projects]
+  );
+
   function openCreateModal(docType: DocumentType) {
+    const firstCustomerId = snapshot.customers[0]?.id ?? 0;
+    const firstProj = getCustomerProjects(firstCustomerId, snapshot.projects)[0];
     setEditingDoc(null);
     setForm({
       docType,
       docNumber: generateNextDocumentNumber(docType, snapshot.documents),
-      customerId: snapshot.customers[0]?.id
-        ? String(snapshot.customers[0].id)
-        : '',
-      title: '',
+      customerId: firstCustomerId ? String(firstCustomerId) : '',
+      projectId: firstProj?.id ?? null,
+      title: firstProj?.name ?? '',
       issueDate: todayIso(),
       dueOrValidDate: plusDaysIso(14),
       baseStatus: docType === 'quote' ? 'draft' : 'sent',
@@ -256,6 +273,7 @@ export function InvoicesQuotesView({
       docType: doc.docType,
       docNumber: doc.docNumber,
       customerId: String(doc.customerId),
+      projectId: doc.projectId ?? null,
       title: doc.title,
       issueDate: doc.issueDate,
       dueOrValidDate: doc.dueOrValidDate,
@@ -326,6 +344,7 @@ export function InvoicesQuotesView({
       docType: form.docType,
       docNumber: form.docNumber.trim(),
       customerId: Number(form.customerId),
+      projectId: form.projectId,
       title: form.title.trim(),
       issueDate: form.issueDate,
       dueOrValidDate: form.dueOrValidDate,
@@ -723,6 +742,14 @@ export function InvoicesQuotesView({
                         <div className="text-xs text-slate-500">
                           {doc.customerName}
                           {doc.customerCompany ? ` · ${doc.customerCompany}` : ''}
+                          {doc.projectId &&
+                            projectMap.get(doc.projectId) &&
+                            projectMap.get(doc.projectId) !== doc.title && (
+                              <span className="text-blue-700">
+                                {' '}
+                                · {projectMap.get(doc.projectId)}
+                              </span>
+                            )}
                         </div>
                       </td>
 
@@ -939,9 +966,20 @@ export function InvoicesQuotesView({
                 id="doc-customer"
                 required
                 value={form.customerId}
-                onChange={(e) =>
-                  setForm({ ...form, customerId: e.target.value })
-                }
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const nextProjects = getCustomerProjects(
+                    Number(val),
+                    snapshot.projects
+                  );
+                  const firstProj = nextProjects[0] ?? null;
+                  setForm({
+                    ...form,
+                    customerId: val,
+                    projectId: firstProj?.id ?? null,
+                    title: firstProj ? firstProj.name : form.title,
+                  });
+                }}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
               >
                 <option value="">Select client...</option>
@@ -984,6 +1022,43 @@ export function InvoicesQuotesView({
               </select>
             </div>
           </div>
+
+          {customerProjects.length > 0 && (
+            <div>
+              <label
+                htmlFor="doc-project-select"
+                className="block text-sm font-medium text-slate-700 mb-1"
+              >
+                Linked Customer Project
+              </label>
+              <select
+                id="doc-project-select"
+                value={form.projectId ?? ''}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (!val) {
+                    setForm({ ...form, projectId: null });
+                    return;
+                  }
+                  const pid = Number(val);
+                  const chosen = customerProjects.find((pr) => pr.id === pid);
+                  setForm({
+                    ...form,
+                    projectId: pid,
+                    title: chosen ? chosen.name : form.title,
+                  });
+                }}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+              >
+                <option value="">-- Custom / Unlinked Document --</option>
+                {customerProjects.map((pr) => (
+                  <option key={pr.id} value={pr.id}>
+                    {pr.name} ({pr.status.replace('_', ' ')})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-1">

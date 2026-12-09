@@ -61,6 +61,17 @@ service cloud.firestore {
       return (val is int || val is float) && val >= 0;
     }
 
+    function isOptionalProjectId(data) {
+      return !('projectId' in data) || data.projectId == null || isPositiveInt(data.projectId);
+    }
+
+    function hasValidProjectRefIfSet(data) {
+      return !('projectId' in data) || data.projectId == null || (
+        exists(/databases/$(database)/documents/projects/$(string(data.projectId))) ||
+        existsAfter(/databases/$(database)/documents/projects/$(string(data.projectId)))
+      );
+    }
+
     // Entity Validation Blueprints (Pillar 2)
     function isValidTeamUser(data) {
       return data.keys().hasAll(['id', 'name', 'email', 'role', 'title', 'isActive', 'createdAt', 'updatedAt'])
@@ -91,11 +102,27 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidPayment(data) {
-      return data.keys().hasAll(['id', 'customerId', 'projectTitle', 'contractAmount', 'paidAmount', 'dueDate', 'paidDate', 'method', 'reference', 'notes', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'customerId', 'projectTitle', 'contractAmount', 'paidAmount', 'dueDate', 'paidDate', 'method', 'reference', 'notes', 'createdAt', 'updatedAt'])
+    function isValidProject(data) {
+      return data.keys().hasAll(['id', 'customerId', 'name', 'status', 'budget', 'startDate', 'deadlineDate', 'description', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'customerId', 'name', 'status', 'budget', 'startDate', 'deadlineDate', 'description', 'createdAt', 'updatedAt'])
         && isPositiveInt(data.id)
         && isPositiveInt(data.customerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.status in ['planning', 'active', 'on_hold', 'completed', 'cancelled']
+        && isNonNegNumber(data.budget)
+        && data.startDate is string && data.startDate.size() <= 20
+        && data.deadlineDate is string && data.deadlineDate.size() <= 20
+        && data.description is string && data.description.size() <= 2000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll(['id', 'customerId', 'projectTitle', 'contractAmount', 'paidAmount', 'dueDate', 'paidDate', 'method', 'reference', 'notes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'customerId', 'projectId', 'projectTitle', 'contractAmount', 'paidAmount', 'dueDate', 'paidDate', 'method', 'reference', 'notes', 'createdAt', 'updatedAt'])
+        && isPositiveInt(data.id)
+        && isPositiveInt(data.customerId)
+        && isOptionalProjectId(data)
         && data.projectTitle is string && data.projectTitle.size() >= 1 && data.projectTitle.size() <= 200
         && (data.contractAmount is int || data.contractAmount is float) && data.contractAmount > 0
         && isNonNegNumber(data.paidAmount)
@@ -110,9 +137,10 @@ service cloud.firestore {
 
     function isValidDomain(data) {
       return data.keys().hasAll(['id', 'customerId', 'domainName', 'registrar', 'registrationDate', 'expiryDate', 'renewalFee', 'autoRenew', 'notes', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'customerId', 'domainName', 'registrar', 'registrationDate', 'expiryDate', 'renewalFee', 'autoRenew', 'notes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'customerId', 'projectId', 'domainName', 'registrar', 'registrationDate', 'expiryDate', 'renewalFee', 'autoRenew', 'notes', 'createdAt', 'updatedAt'])
         && isPositiveInt(data.id)
         && isPositiveInt(data.customerId)
+        && isOptionalProjectId(data)
         && data.domainName is string && data.domainName.size() >= 3 && data.domainName.size() <= 255
         && data.registrar is string && data.registrar.size() <= 120
         && data.registrationDate is string && data.registrationDate.size() <= 20
@@ -126,13 +154,14 @@ service cloud.firestore {
 
     function isValidExpense(data) {
       return data.keys().hasAll(['id', 'category', 'title', 'amount', 'expenseDate', 'vendorOrRecipient', 'projectRef', 'notes', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'category', 'title', 'amount', 'expenseDate', 'vendorOrRecipient', 'projectRef', 'notes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'category', 'title', 'amount', 'expenseDate', 'vendorOrRecipient', 'projectId', 'projectRef', 'notes', 'createdAt', 'updatedAt'])
         && isPositiveInt(data.id)
         && data.category in ['cogs', 'drawings']
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
         && (data.amount is int || data.amount is float) && data.amount > 0
         && data.expenseDate is string && data.expenseDate.size() >= 4 && data.expenseDate.size() <= 20
         && data.vendorOrRecipient is string && data.vendorOrRecipient.size() <= 160
+        && isOptionalProjectId(data)
         && data.projectRef is string && data.projectRef.size() <= 200
         && data.notes is string && data.notes.size() <= 2000
         && data.createdAt is timestamp
@@ -170,11 +199,12 @@ service cloud.firestore {
 
     function isValidBillingDocument(data) {
       return data.keys().hasAll(['id', 'docType', 'docNumber', 'customerId', 'title', 'issueDate', 'dueOrValidDate', 'baseStatus', 'discountAmount', 'taxRate', 'paidAmount', 'notes', 'items', 'publicToken', 'respondedAt', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'docType', 'docNumber', 'customerId', 'title', 'issueDate', 'dueOrValidDate', 'baseStatus', 'discountAmount', 'taxRate', 'paidAmount', 'notes', 'items', 'publicToken', 'respondedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'docType', 'docNumber', 'customerId', 'projectId', 'title', 'issueDate', 'dueOrValidDate', 'baseStatus', 'discountAmount', 'taxRate', 'paidAmount', 'notes', 'items', 'publicToken', 'respondedAt', 'createdAt', 'updatedAt'])
         && isPositiveInt(data.id)
         && data.docType in ['quote', 'invoice']
         && data.docNumber is string && data.docNumber.size() >= 1 && data.docNumber.size() <= 60
         && isPositiveInt(data.customerId)
+        && isOptionalProjectId(data)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
         && data.issueDate is string && data.issueDate.size() >= 4 && data.issueDate.size() <= 20
         && data.dueOrValidDate is string && data.dueOrValidDate.size() <= 20
@@ -312,6 +342,31 @@ service cloud.firestore {
       allow delete: if isValidId(customerId) && isTeamMember();
     }
 
+    // Projects (Multiple projects supported per customer)
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isValidId(projectId)
+        && isValidProject(incoming())
+        && string(incoming().id) == projectId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isTeamMember()
+        && (
+          exists(/databases/$(database)/documents/customers/$(string(incoming().customerId))) ||
+          existsAfter(/databases/$(database)/documents/customers/$(string(incoming().customerId)))
+        );
+      allow update: if isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['customerId', 'name', 'status', 'budget', 'startDate', 'deadlineDate', 'description', 'updatedAt'])
+        && isTeamMember()
+        && exists(/databases/$(database)/documents/customers/$(string(incoming().customerId)));
+      allow delete: if isValidId(projectId) && isTeamMember();
+    }
+
     // Payments
     match /payments/{paymentId} {
       allow get: if isValidId(paymentId) && isTeamMember();
@@ -325,15 +380,17 @@ service cloud.firestore {
         && (
           exists(/databases/$(database)/documents/customers/$(string(incoming().customerId))) ||
           existsAfter(/databases/$(database)/documents/customers/$(string(incoming().customerId)))
-        );
+        )
+        && hasValidProjectRefIfSet(incoming());
       allow update: if isValidId(paymentId)
         && isValidPayment(incoming())
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['customerId', 'projectTitle', 'contractAmount', 'paidAmount', 'dueDate', 'paidDate', 'method', 'reference', 'notes', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['customerId', 'projectId', 'projectTitle', 'contractAmount', 'paidAmount', 'dueDate', 'paidDate', 'method', 'reference', 'notes', 'updatedAt'])
         && isTeamMember()
-        && exists(/databases/$(database)/documents/customers/$(string(incoming().customerId)));
+        && exists(/databases/$(database)/documents/customers/$(string(incoming().customerId)))
+        && hasValidProjectRefIfSet(incoming());
       allow delete: if isValidId(paymentId) && isTeamMember();
     }
 
@@ -350,18 +407,20 @@ service cloud.firestore {
         && (
           exists(/databases/$(database)/documents/customers/$(string(incoming().customerId))) ||
           existsAfter(/databases/$(database)/documents/customers/$(string(incoming().customerId)))
-        );
+        )
+        && hasValidProjectRefIfSet(incoming());
       allow update: if isValidId(domainId)
         && isValidDomain(incoming())
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          incoming().diff(existing()).affectedKeys().hasOnly(['customerId', 'domainName', 'registrar', 'registrationDate', 'expiryDate', 'renewalFee', 'autoRenew', 'notes', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['customerId', 'projectId', 'domainName', 'registrar', 'registrationDate', 'expiryDate', 'renewalFee', 'autoRenew', 'notes', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['expiryDate', 'updatedAt'])
         )
         && isTeamMember()
-        && exists(/databases/$(database)/documents/customers/$(string(incoming().customerId)));
+        && exists(/databases/$(database)/documents/customers/$(string(incoming().customerId)))
+        && hasValidProjectRefIfSet(incoming());
       allow delete: if isValidId(domainId) && isTeamMember();
     }
 
@@ -374,14 +433,16 @@ service cloud.firestore {
         && string(incoming().id) == expenseId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && isTeamMember();
+        && isTeamMember()
+        && hasValidProjectRefIfSet(incoming());
       allow update: if isValidId(expenseId)
         && isValidExpense(incoming())
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['category', 'title', 'amount', 'expenseDate', 'vendorOrRecipient', 'projectRef', 'notes', 'updatedAt'])
-        && isTeamMember();
+        && incoming().diff(existing()).affectedKeys().hasOnly(['category', 'title', 'amount', 'expenseDate', 'vendorOrRecipient', 'projectId', 'projectRef', 'notes', 'updatedAt'])
+        && isTeamMember()
+        && hasValidProjectRefIfSet(incoming());
       allow delete: if isValidId(expenseId) && isTeamMember();
     }
 
@@ -412,6 +473,7 @@ service cloud.firestore {
           exists(/databases/$(database)/documents/customers/$(string(incoming().customerId))) ||
           existsAfter(/databases/$(database)/documents/customers/$(string(incoming().customerId)))
         )
+        && hasValidProjectRefIfSet(incoming())
         && existsAfter(/databases/$(database)/documents/publicDocuments/$(incoming().publicToken));
       allow update: if isValidId(docId)
         && isValidBillingDocument(incoming())
@@ -421,12 +483,13 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          incoming().diff(existing()).affectedKeys().hasOnly(['docNumber', 'customerId', 'title', 'issueDate', 'dueOrValidDate', 'baseStatus', 'discountAmount', 'taxRate', 'paidAmount', 'notes', 'items', 'respondedAt', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['docNumber', 'customerId', 'projectId', 'title', 'issueDate', 'dueOrValidDate', 'baseStatus', 'discountAmount', 'taxRate', 'paidAmount', 'notes', 'items', 'respondedAt', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'baseStatus', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['baseStatus', 'respondedAt', 'updatedAt'])
         )
         && isTeamMember()
-        && exists(/databases/$(database)/documents/customers/$(string(incoming().customerId)));
+        && exists(/databases/$(database)/documents/customers/$(string(incoming().customerId)))
+        && hasValidProjectRefIfSet(incoming());
       allow delete: if isValidId(docId) && isTeamMember();
     }
 

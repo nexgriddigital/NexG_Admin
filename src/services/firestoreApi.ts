@@ -47,6 +47,8 @@ import type {
   Expense,
   ExpenseCategory,
   Payment,
+  Project,
+  ProjectStatus,
   PublicBillingDocument,
   SmsCategory,
   SmsLog,
@@ -64,6 +66,7 @@ import {
   validateDomainInput,
   validateExpenseInput,
   validatePaymentInput,
+  validateProjectInput,
 } from '../utils/nexgridLogic';
 import {
   isValidAppsScriptWebhookUrl,
@@ -95,6 +98,11 @@ const VALID_SMS_CATEGORIES: SmsCategory[] = [
 
 function clip(value: string | undefined | null, maxLen: number): string {
   return typeof value === 'string' ? value.trim().slice(0, maxLen) : '';
+}
+
+function normalizeOptionalProjectId(value: unknown): number | null {
+  const num = Number(value);
+  return Number.isInteger(num) && num > 0 ? num : null;
 }
 
 function generateNumericId(): number {
@@ -701,10 +709,82 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
     });
   }
 
+  const projectsData = [
+    {
+      id: 1,
+      customerId: 1,
+      name: 'Architecture Portfolio Redesign',
+      status: 'completed' as const,
+      budget: 1800,
+      startDate: offsetIsoDate(-45),
+      deadlineDate: offsetIsoDate(-15),
+      description: 'Custom responsive portfolio UI, CMS setup, and launch optimization.',
+    },
+    {
+      id: 2,
+      customerId: 2,
+      name: 'Clinic Appointment Web App',
+      status: 'active' as const,
+      budget: 2400,
+      startDate: offsetIsoDate(-20),
+      deadlineDate: offsetIsoDate(10),
+      description: 'Patient booking portal with automated SMS appointment links.',
+    },
+    {
+      id: 3,
+      customerId: 3,
+      name: 'Wholesale Export Catalog',
+      status: 'on_hold' as const,
+      budget: 1500,
+      startDate: offsetIsoDate(-35),
+      deadlineDate: offsetIsoDate(-4),
+      description: 'B2B wholesale catalog and export inquiry platform.',
+    },
+    {
+      id: 4,
+      customerId: 4,
+      name: 'Freight Tracking Portal',
+      status: 'completed' as const,
+      budget: 2100,
+      startDate: offsetIsoDate(-50),
+      deadlineDate: offsetIsoDate(-25),
+      description: 'Shipment tracking landing site and client lookup portal.',
+    },
+    {
+      id: 5,
+      customerId: 5,
+      name: 'Nova E-Commerce Storefront',
+      status: 'planning' as const,
+      budget: 3200,
+      startDate: offsetIsoDate(-5),
+      deadlineDate: offsetIsoDate(25),
+      description: 'Multi-category storefront build with local mobile checkout.',
+    },
+    {
+      id: 6,
+      customerId: 1,
+      name: 'Bekele 3D Client Portal',
+      status: 'active' as const,
+      budget: 1650,
+      startDate: offsetIsoDate(-7),
+      deadlineDate: offsetIsoDate(20),
+      description: 'Second project for Dawit Bekele: private architectural blueprint & 3D render review portal.',
+    },
+  ];
+
+  for (const pr of projectsData) {
+    batch.set(doc(db, 'projects', String(pr.id)), {
+      ...pr,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
   const paymentsData = [
     {
       id: 1,
       customerId: 1,
+      projectId: 1,
       projectTitle: 'Architecture Portfolio Redesign',
       contractAmount: 1800,
       paidAmount: 1800,
@@ -717,6 +797,7 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
     {
       id: 2,
       customerId: 2,
+      projectId: 2,
       projectTitle: 'Clinic Appointment Web App',
       contractAmount: 2400,
       paidAmount: 1400,
@@ -729,6 +810,7 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
     {
       id: 3,
       customerId: 3,
+      projectId: 3,
       projectTitle: 'Wholesale Export Catalog',
       contractAmount: 1500,
       paidAmount: 500,
@@ -741,6 +823,7 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
     {
       id: 4,
       customerId: 4,
+      projectId: 4,
       projectTitle: 'Freight Tracking Portal',
       contractAmount: 2100,
       paidAmount: 2100,
@@ -753,6 +836,7 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
     {
       id: 5,
       customerId: 5,
+      projectId: 5,
       projectTitle: 'Nova E-Commerce Storefront',
       contractAmount: 3200,
       paidAmount: 0,
@@ -776,6 +860,7 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
     {
       id: 1,
       customerId: 1,
+      projectId: 1,
       domainName: 'bekelearch.com',
       registrar: 'Namecheap',
       registrationDate: offsetIsoDate(-360),
@@ -787,6 +872,7 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
     {
       id: 2,
       customerId: 2,
+      projectId: 2,
       domainName: 'selamclinic.com',
       registrar: 'Cloudflare',
       registrationDate: offsetIsoDate(-346),
@@ -798,6 +884,7 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
     {
       id: 3,
       customerId: 3,
+      projectId: 3,
       domainName: 'abyssiniaroast.com',
       registrar: 'Porkbun',
       registrationDate: offsetIsoDate(-368),
@@ -809,6 +896,7 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
     {
       id: 4,
       customerId: 4,
+      projectId: 4,
       domainName: 'girmalogistics.et',
       registrar: 'Ethio Telecom',
       registrationDate: offsetIsoDate(-240),
@@ -820,6 +908,7 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
     {
       id: 5,
       customerId: 5,
+      projectId: 5,
       domainName: 'novaretail.co',
       registrar: 'Namecheap',
       registrationDate: offsetIsoDate(-120),
@@ -846,6 +935,7 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
       amount: 185,
       expenseDate: offsetIsoDate(-12),
       vendorOrRecipient: 'DigitalOcean',
+      projectId: null,
       projectRef: 'Shared Agency Hosting',
       notes: 'Monthly production droplets for client sites',
     },
@@ -856,6 +946,7 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
       amount: 142,
       expenseDate: offsetIsoDate(-8),
       vendorOrRecipient: 'Namecheap / Cloudflare',
+      projectId: null,
       projectRef: 'Client Retainers',
       notes: 'Bulk client domain & DNS services',
     },
@@ -866,6 +957,7 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
       amount: 95,
       expenseDate: offsetIsoDate(-18),
       vendorOrRecipient: 'Studio Foundry',
+      projectId: 2,
       projectRef: 'Clinic Appointment Web App',
       notes: 'Direct project asset cost',
     },
@@ -876,6 +968,7 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
       amount: 1200,
       expenseDate: offsetIsoDate(-10),
       vendorOrRecipient: MASTER_NAME,
+      projectId: null,
       projectRef: '',
       notes: 'Contract worker personal withdrawal',
     },
@@ -886,6 +979,7 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
       amount: 350,
       expenseDate: offsetIsoDate(-3),
       vendorOrRecipient: MASTER_NAME,
+      projectId: null,
       projectRef: '',
       notes: 'Personal owner drawing',
     },
@@ -968,6 +1062,7 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
       docType: 'invoice' as const,
       docNumber: `INV-${year}-001`,
       customerId: 1,
+      projectId: 1,
       title: 'Architecture Portfolio Redesign',
       issueDate: offsetIsoDate(-25),
       dueOrValidDate: offsetIsoDate(-15),
@@ -988,6 +1083,7 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
       docType: 'invoice' as const,
       docNumber: `INV-${year}-002`,
       customerId: 2,
+      projectId: 2,
       title: 'Clinic Appointment Web App',
       issueDate: offsetIsoDate(-10),
       dueOrValidDate: offsetIsoDate(10),
@@ -1008,6 +1104,7 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
       docType: 'invoice' as const,
       docNumber: `INV-${year}-003`,
       customerId: 3,
+      projectId: 3,
       title: 'Wholesale Export Catalog',
       issueDate: offsetIsoDate(-22),
       dueOrValidDate: offsetIsoDate(-4),
@@ -1027,6 +1124,7 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
       docType: 'quote' as const,
       docNumber: `QT-${year}-001`,
       customerId: 5,
+      projectId: 5,
       title: 'Nova E-Commerce Storefront (Phase 2)',
       issueDate: offsetIsoDate(-2),
       dueOrValidDate: offsetIsoDate(14),
@@ -1046,18 +1144,19 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
       id: 5,
       docType: 'quote' as const,
       docNumber: `QT-${year}-002`,
-      customerId: 4,
-      title: 'Fleet Shipment Status Portal Upgrade',
+      customerId: 1,
+      projectId: 6,
+      title: 'Bekele 3D Client Portal',
       issueDate: offsetIsoDate(-1),
       dueOrValidDate: offsetIsoDate(21),
-      baseStatus: 'draft' as const,
+      baseStatus: 'sent' as const,
       discountAmount: 0,
       taxRate: 0,
       paidAmount: 0,
-      notes: 'Draft proposal awaiting client confirmation on tracking milestones.',
+      notes: 'Proposal for Dawit Bekele second agency project (private blueprint & render review).',
       items: [
-        { id: 1, description: 'Waybill lookup dashboard & client status feed', quantity: 1, unitPrice: 1450 },
-        { id: 2, description: 'Automated SMS status alerts setup', quantity: 1, unitPrice: 500 },
+        { id: 1, description: 'Client blueprint gallery & annotation viewer', quantity: 1, unitPrice: 1150 },
+        { id: 2, description: 'Milestone approval & automated SMS alert setup', quantity: 1, unitPrice: 500 },
       ],
       publicToken: generatePublicDocumentToken(),
       respondedAt: '',
@@ -1129,6 +1228,7 @@ export async function fetchSnapshot(): Promise<AgencySnapshot> {
   try {
     const [
       customersSnap,
+      projectsSnap,
       paymentsSnap,
       domainsSnap,
       expensesSnap,
@@ -1137,6 +1237,7 @@ export async function fetchSnapshot(): Promise<AgencySnapshot> {
       publicDocsSnap,
     ] = await Promise.all([
       getDocs(query(collection(db, 'customers'), orderBy('id', 'desc'))),
+      getDocs(query(collection(db, 'projects'), orderBy('id', 'desc'))),
       getDocs(query(collection(db, 'payments'), orderBy('id', 'desc'))),
       getDocs(query(collection(db, 'domains'), orderBy('expiryDate', 'asc'))),
       getDocs(query(collection(db, 'expenses'), orderBy('expenseDate', 'desc'))),
@@ -1165,6 +1266,32 @@ export async function fetchSnapshot(): Promise<AgencySnapshot> {
       customerMap.set(c.id, c);
     }
 
+    const validStatuses: ProjectStatus[] = [
+      'planning',
+      'active',
+      'on_hold',
+      'completed',
+      'cancelled',
+    ];
+    const projects: Project[] = projectsSnap.docs.map((s) => {
+      const d = s.data();
+      const cust = customerMap.get(Number(d.customerId));
+      const rawStatus = String(d.status || 'active') as ProjectStatus;
+      return {
+        id: Number(d.id),
+        customerId: Number(d.customerId),
+        customerName: cust?.name || 'Customer',
+        customerPhone: cust?.phone || '',
+        name: String(d.name || ''),
+        status: validStatuses.includes(rawStatus) ? rawStatus : 'active',
+        budget: Number(d.budget) || 0,
+        startDate: String(d.startDate || ''),
+        deadlineDate: String(d.deadlineDate || ''),
+        description: String(d.description || ''),
+        createdAt: tsToIso(d.createdAt, new Date().toISOString()),
+      };
+    });
+
     const payments: Payment[] = paymentsSnap.docs.map((s) => {
       const d = s.data();
       const cust = customerMap.get(Number(d.customerId));
@@ -1176,6 +1303,7 @@ export async function fetchSnapshot(): Promise<AgencySnapshot> {
         customerId: Number(d.customerId),
         customerName: cust?.name || 'Customer',
         customerPhone: cust?.phone || '',
+        projectId: normalizeOptionalProjectId(d.projectId),
         projectTitle: String(d.projectTitle || ''),
         contractAmount,
         paidAmount,
@@ -1197,6 +1325,7 @@ export async function fetchSnapshot(): Promise<AgencySnapshot> {
         customerId: Number(d.customerId),
         customerName: cust?.name || 'Customer',
         customerPhone: cust?.phone || '',
+        projectId: normalizeOptionalProjectId(d.projectId),
         domainName: String(d.domainName || ''),
         registrar: String(d.registrar || ''),
         registrationDate: String(d.registrationDate || ''),
@@ -1218,6 +1347,7 @@ export async function fetchSnapshot(): Promise<AgencySnapshot> {
           amount: Number(d.amount) || 0,
           expenseDate: String(d.expenseDate || ''),
           vendorOrRecipient: String(d.vendorOrRecipient || ''),
+          projectId: normalizeOptionalProjectId(d.projectId),
           projectRef: String(d.projectRef || ''),
           notes: String(d.notes || ''),
           createdAt: tsToIso(d.createdAt, new Date().toISOString()),
@@ -1331,6 +1461,7 @@ export async function fetchSnapshot(): Promise<AgencySnapshot> {
         customerEmail: cust?.email || '',
         customerAddress: cust?.address || '',
         customerCompany: cust?.company || '',
+        projectId: normalizeOptionalProjectId(d.projectId),
         title: String(d.title || ''),
         issueDate: String(d.issueDate || ''),
         dueOrValidDate,
@@ -1354,7 +1485,7 @@ export async function fetchSnapshot(): Promise<AgencySnapshot> {
       await Promise.all(syncUpdates);
     }
 
-    return { customers, payments, domains, expenses, smsLogs, documents };
+    return { customers, projects, payments, domains, expenses, smsLogs, documents };
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'snapshot');
   }
@@ -1456,13 +1587,19 @@ export async function updateCustomer(
 export async function deleteCustomer(id: number): Promise<AgencySnapshot> {
   const path = `customers/${id}`;
   try {
-    const [paySnap, domSnap, docSnap] = await Promise.all([
+    const [projSnap, paySnap, domSnap, docSnap] = await Promise.all([
+      getDocs(collection(db, 'projects')),
       getDocs(collection(db, 'payments')),
       getDocs(collection(db, 'domains')),
       getDocs(collection(db, 'documents')),
     ]);
 
     const batch = writeBatch(db);
+    for (const pr of projSnap.docs) {
+      if (Number(pr.data().customerId) === id) {
+        batch.delete(pr.ref);
+      }
+    }
     for (const p of paySnap.docs) {
       if (Number(p.data().customerId) === id) {
         batch.delete(p.ref);
@@ -1490,8 +1627,140 @@ export async function deleteCustomer(id: number): Promise<AgencySnapshot> {
   return fetchSnapshot();
 }
 
+export async function createProject(data: {
+  customerId: number;
+  name: string;
+  status: ProjectStatus;
+  budget: number;
+  startDate: string;
+  deadlineDate: string;
+  description: string;
+}): Promise<AgencySnapshot> {
+  const err = validateProjectInput(data);
+  if (err) throw new Error(err);
+
+  const id = generateNumericId();
+  const path = `projects/${id}`;
+  const validStatuses: ProjectStatus[] = [
+    'planning',
+    'active',
+    'on_hold',
+    'completed',
+    'cancelled',
+  ];
+  const safeStatus: ProjectStatus = validStatuses.includes(data.status)
+    ? data.status
+    : 'active';
+
+  try {
+    const custSnap = await getDoc(doc(db, 'customers', String(data.customerId)));
+    if (!custSnap.exists()) {
+      throw new Error('Selected customer does not exist.');
+    }
+
+    await setDoc(doc(db, 'projects', String(id)), {
+      id,
+      customerId: Number(data.customerId),
+      name: clip(data.name, 200),
+      status: safeStatus,
+      budget: Math.max(0, Number(data.budget) || 0),
+      startDate: clip(data.startDate, 20),
+      deadlineDate: clip(data.deadlineDate, 20),
+      description: clip(data.description, 2000),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Selected customer does not exist.') {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+  return fetchSnapshot();
+}
+
+export async function updateProject(
+  id: number,
+  data: {
+    customerId: number;
+    name: string;
+    status: ProjectStatus;
+    budget: number;
+    startDate: string;
+    deadlineDate: string;
+    description: string;
+  }
+): Promise<AgencySnapshot> {
+  const err = validateProjectInput(data);
+  if (err) throw new Error(err);
+
+  const path = `projects/${id}`;
+  const validStatuses: ProjectStatus[] = [
+    'planning',
+    'active',
+    'on_hold',
+    'completed',
+    'cancelled',
+  ];
+  const safeStatus: ProjectStatus = validStatuses.includes(data.status)
+    ? data.status
+    : 'active';
+
+  try {
+    const custSnap = await getDoc(doc(db, 'customers', String(data.customerId)));
+    if (!custSnap.exists()) {
+      throw new Error('Selected customer does not exist.');
+    }
+
+    await updateDoc(doc(db, 'projects', String(id)), {
+      customerId: Number(data.customerId),
+      name: clip(data.name, 200),
+      status: safeStatus,
+      budget: Math.max(0, Number(data.budget) || 0),
+      startDate: clip(data.startDate, 20),
+      deadlineDate: clip(data.deadlineDate, 20),
+      description: clip(data.description, 2000),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Selected customer does not exist.') {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+  return fetchSnapshot();
+}
+
+export async function deleteProject(id: number): Promise<AgencySnapshot> {
+  const path = `projects/${id}`;
+  try {
+    const [paySnap, domSnap, expSnap, docSnap] = await Promise.all([
+      getDocs(collection(db, 'payments')),
+      getDocs(collection(db, 'domains')),
+      getDocs(collection(db, 'expenses')),
+      getDocs(collection(db, 'documents')),
+    ]);
+
+    const batch = writeBatch(db);
+    for (const s of [...paySnap.docs, ...domSnap.docs, ...expSnap.docs, ...docSnap.docs]) {
+      if (Number(s.data().projectId) === id) {
+        batch.update(s.ref, {
+          projectId: null,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    batch.delete(doc(db, 'projects', String(id)));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+  return fetchSnapshot();
+}
+
 export async function createPayment(data: {
   customerId: number;
+  projectId?: number | null;
   projectTitle: string;
   contractAmount: number;
   paidAmount: number;
@@ -1515,6 +1784,7 @@ export async function createPayment(data: {
     await setDoc(doc(db, 'payments', String(id)), {
       id,
       customerId: Number(data.customerId),
+      projectId: normalizeOptionalProjectId(data.projectId),
       projectTitle: clip(data.projectTitle, 200),
       contractAmount: Number(data.contractAmount),
       paidAmount: Math.max(0, Number(data.paidAmount) || 0),
@@ -1539,6 +1809,7 @@ export async function updatePayment(
   id: number,
   data: {
     customerId: number;
+    projectId?: number | null;
     projectTitle: string;
     contractAmount: number;
     paidAmount: number;
@@ -1556,6 +1827,7 @@ export async function updatePayment(
   try {
     await updateDoc(doc(db, 'payments', String(id)), {
       customerId: Number(data.customerId),
+      projectId: normalizeOptionalProjectId(data.projectId),
       projectTitle: clip(data.projectTitle, 200),
       contractAmount: Number(data.contractAmount),
       paidAmount: Math.max(0, Number(data.paidAmount) || 0),
@@ -1584,6 +1856,7 @@ export async function deletePayment(id: number): Promise<AgencySnapshot> {
 
 export async function createDomain(data: {
   customerId: number;
+  projectId?: number | null;
   domainName: string;
   registrar: string;
   registrationDate: string;
@@ -1606,6 +1879,7 @@ export async function createDomain(data: {
     await setDoc(doc(db, 'domains', String(id)), {
       id,
       customerId: Number(data.customerId),
+      projectId: normalizeOptionalProjectId(data.projectId),
       domainName: clip(data.domainName.toLowerCase(), 255),
       registrar: clip(data.registrar || 'Namecheap', 120),
       registrationDate: clip(data.registrationDate, 20),
@@ -1629,6 +1903,7 @@ export async function updateDomain(
   id: number,
   data: {
     customerId: number;
+    projectId?: number | null;
     domainName: string;
     registrar: string;
     registrationDate: string;
@@ -1645,6 +1920,7 @@ export async function updateDomain(
   try {
     await updateDoc(doc(db, 'domains', String(id)), {
       customerId: Number(data.customerId),
+      projectId: normalizeOptionalProjectId(data.projectId),
       domainName: clip(data.domainName.toLowerCase(), 255),
       registrar: clip(data.registrar || 'Namecheap', 120),
       registrationDate: clip(data.registrationDate, 20),
@@ -1689,6 +1965,7 @@ export async function renewDomain(
         amount: renewalFee,
         expenseDate: new Date().toISOString().slice(0, 10),
         vendorOrRecipient: clip(String(row.registrar || ''), 160),
+        projectId: normalizeOptionalProjectId(row.projectId),
         projectRef: clip(String(row.domainName || ''), 200),
         notes: clip(`Renewed through ${nextExpiry}`, 2000),
         createdAt: serverTimestamp(),
@@ -1722,6 +1999,7 @@ export async function createExpense(data: {
   amount: number;
   expenseDate: string;
   vendorOrRecipient: string;
+  projectId?: number | null;
   projectRef: string;
   notes: string;
 }): Promise<AgencySnapshot> {
@@ -1738,6 +2016,7 @@ export async function createExpense(data: {
       amount: Number(data.amount),
       expenseDate: clip(data.expenseDate, 20),
       vendorOrRecipient: clip(data.vendorOrRecipient, 160),
+      projectId: normalizeOptionalProjectId(data.projectId),
       projectRef: clip(data.projectRef, 200),
       notes: clip(data.notes, 2000),
       createdAt: serverTimestamp(),
@@ -1757,6 +2036,7 @@ export async function updateExpense(
     amount: number;
     expenseDate: string;
     vendorOrRecipient: string;
+    projectId?: number | null;
     projectRef: string;
     notes: string;
   }
@@ -1772,6 +2052,7 @@ export async function updateExpense(
       amount: Number(data.amount),
       expenseDate: clip(data.expenseDate, 20),
       vendorOrRecipient: clip(data.vendorOrRecipient, 160),
+      projectId: normalizeOptionalProjectId(data.projectId),
       projectRef: clip(data.projectRef, 200),
       notes: clip(data.notes, 2000),
       updatedAt: serverTimestamp(),
@@ -2345,6 +2626,7 @@ export async function resetAgencyData(
       'expenses',
       'domains',
       'payments',
+      'projects',
       'customers',
     ];
     const [snaps, metaSnap] = await Promise.all([
@@ -2389,6 +2671,7 @@ export interface DocumentPayload {
   docType: DocumentType;
   docNumber: string;
   customerId: number;
+  projectId?: number | null;
   title: string;
   issueDate: string;
   dueOrValidDate: string;
@@ -2448,6 +2731,7 @@ export async function createDocument(
       docType: data.docType,
       docNumber: clip(data.docNumber, 60),
       customerId: Number(data.customerId),
+      projectId: normalizeOptionalProjectId(data.projectId),
       title: clip(data.title, 200),
       issueDate: clip(data.issueDate, 20),
       dueOrValidDate: clip(data.dueOrValidDate, 20),
@@ -2543,6 +2827,7 @@ export async function updateDocument(
     const updatedFields = {
       docNumber: clip(data.docNumber, 60),
       customerId: Number(data.customerId),
+      projectId: normalizeOptionalProjectId(data.projectId),
       title: clip(data.title, 200),
       issueDate: clip(data.issueDate, 20),
       dueOrValidDate: clip(data.dueOrValidDate, 20),
@@ -2648,6 +2933,7 @@ export async function convertQuoteToInvoice(
       docType: 'invoice' as const,
       docNumber: nextNumber,
       customerId: Number(quote.customerId),
+      projectId: normalizeOptionalProjectId(quote.projectId),
       title: clip(String(quote.title || ''), 200),
       issueDate: today,
       dueOrValidDate: invoiceDue,
@@ -2761,6 +3047,7 @@ export async function recordInvoicePayment(
       batch.set(doc(db, 'payments', String(payId)), {
         id: payId,
         customerId: Number(d.customerId),
+        projectId: normalizeOptionalProjectId(d.projectId),
         projectTitle: clip(`${d.title} (${d.docNumber})`, 200),
         contractAmount: totals.total,
         paidAmount: nextPaid,

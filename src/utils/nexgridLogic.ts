@@ -1,4 +1,5 @@
 import type {
+  AgencySnapshot,
   BillingDocument,
   DocumentLineItem,
   DocumentStatus,
@@ -7,6 +8,8 @@ import type {
   Expense,
   Payment,
   PaymentStatus,
+  Project,
+  ProjectStatus,
   SmsCategory,
 } from '../types';
 
@@ -680,3 +683,250 @@ export function emailToDocId(email: string): string {
     .replaceAll('-', '_dash_');
 }
 
+export const PROJECT_STATUS_OPTIONS: Array<{
+  value: ProjectStatus;
+  label: string;
+}> = [
+  { value: 'planning', label: 'Planning' },
+  { value: 'active', label: 'Active' },
+  { value: 'on_hold', label: 'On Hold' },
+  { value: 'completed', label: 'Completed' },
+  { value: 'cancelled', label: 'Cancelled' },
+];
+
+export function getProjectStatusLabel(status: ProjectStatus | 'legacy'): string {
+  switch (status) {
+    case 'planning':
+      return 'Planning';
+    case 'active':
+      return 'Active';
+    case 'on_hold':
+      return 'On Hold';
+    case 'completed':
+      return 'Completed';
+    case 'cancelled':
+      return 'Cancelled';
+    case 'legacy':
+      return 'Recorded';
+  }
+}
+
+export function validateProjectInput(input: {
+  customerId: number;
+  name: string;
+  budget: number;
+}): string | null {
+  if (!input.customerId || input.customerId <= 0) {
+    return 'Please select a customer for this project.';
+  }
+  if (!input.name.trim()) {
+    return 'Project name is required.';
+  }
+  if (!Number.isFinite(input.budget) || input.budget < 0) {
+    return 'Project budget cannot be negative.';
+  }
+  return null;
+}
+
+export interface CustomerProjectPortfolioItem {
+  key: string;
+  project: Project | null;
+  projectId: number | null;
+  customerId: number;
+  name: string;
+  status: ProjectStatus | 'legacy';
+  budget: number;
+  contractedAmount: number;
+  paidAmount: number;
+  outstandingAmount: number;
+  paymentCount: number;
+  domainCount: number;
+  quoteCount: number;
+  invoiceCount: number;
+  expenseTotal: number;
+  isLegacyDerived: boolean;
+}
+
+export function buildCustomerProjectPortfolio(
+  customerId: number,
+  snapshot: Pick<
+    AgencySnapshot,
+    'projects' | 'payments' | 'domains' | 'documents' | 'expenses'
+  >
+): CustomerProjectPortfolioItem[] {
+  const custProjects = snapshot.projects.filter(
+    (p) => p.customerId === customerId
+  );
+  const custPayments = snapshot.payments.filter(
+    (p) => p.customerId === customerId
+  );
+  const custDomains = snapshot.domains.filter(
+    (d) => d.customerId === customerId
+  );
+  const custDocs = snapshot.documents.filter(
+    (d) => d.customerId === customerId
+  );
+
+  const usedPaymentIds = new Set<number>();
+  const usedDocIds = new Set<number>();
+  const explicitNameMap = new Map<string, Project>();
+  for (const pr of custProjects) {
+    explicitNameMap.set(pr.name.trim().toLowerCase(), pr);
+  }
+
+  const items: CustomerProjectPortfolioItem[] = custProjects.map((pr) => {
+    const normalizedName = pr.name.trim().toLowerCase();
+
+    const linkedPayments = custPayments.filter((p) => {
+      if (p.projectId === pr.id) return true;
+      if (
+        (p.projectId === undefined || p.projectId === null) &&
+        p.projectTitle.trim().toLowerCase() === normalizedName
+      ) {
+        return true;
+      }
+      return false;
+    });
+    for (const p of linkedPayments) usedPaymentIds.add(p.id);
+
+    const linkedDocs = custDocs.filter((d) => {
+      if (d.projectId === pr.id) return true;
+      if (
+        (d.projectId === undefined || d.projectId === null) &&
+        d.title.trim().toLowerCase() === normalizedName
+      ) {
+        return true;
+      }
+      return false;
+    });
+    for (const d of linkedDocs) usedDocIds.add(d.id);
+
+    const linkedDomains = custDomains.filter((d) => d.projectId === pr.id);
+    const linkedExpenses = snapshot.expenses.filter(
+      (e) =>
+        e.category === 'cogs' &&
+        (e.projectId === pr.id ||
+          ((e.projectId === undefined || e.projectId === null) &&
+            e.projectRef.trim().toLowerCase() === normalizedName))
+    );
+
+    const contractedAmount = linkedPayments.reduce(
+      (sum, p) => sum + Math.max(0, Number(p.contractAmount) || 0),
+      0
+    );
+    const paidAmount = linkedPayments.reduce(
+      (sum, p) => sum + Math.max(0, Number(p.paidAmount) || 0),
+      0
+    );
+    const expenseTotal = linkedExpenses.reduce(
+      (sum, e) => sum + Math.max(0, Number(e.amount) || 0),
+      0
+    );
+
+    return {
+      key: `project-${pr.id}`,
+      project: pr,
+      projectId: pr.id,
+      customerId,
+      name: pr.name,
+      status: pr.status,
+      budget: Math.max(0, Number(pr.budget) || 0),
+      contractedAmount,
+      paidAmount,
+      outstandingAmount: Math.max(0, contractedAmount - paidAmount),
+      paymentCount: linkedPayments.length,
+      domainCount: linkedDomains.length,
+      quoteCount: linkedDocs.filter((d) => d.docType === 'quote').length,
+      invoiceCount: linkedDocs.filter((d) => d.docType === 'invoice').length,
+      expenseTotal,
+      isLegacyDerived: false,
+    };
+  });
+
+  // Group any unlinked legacy payments/documents by normalized title
+  const legacyMap = new Map<
+    string,
+    {
+      displayName: string;
+      payments: Payment[];
+      docs: BillingDocument[];
+    }
+  >();
+
+  for (const p of custPayments) {
+    if (usedPaymentIds.has(p.id)) continue;
+    const raw = p.projectTitle.trim();
+    if (!raw) continue;
+    const norm = raw.toLowerCase();
+    if (explicitNameMap.has(norm)) continue;
+    const entry = legacyMap.get(norm) ?? {
+      displayName: raw,
+      payments: [],
+      docs: [],
+    };
+    entry.payments.push(p);
+    legacyMap.set(norm, entry);
+  }
+
+  for (const d of custDocs) {
+    if (usedDocIds.has(d.id)) continue;
+    const raw = d.title.trim();
+    if (!raw) continue;
+    const norm = raw.toLowerCase();
+    if (explicitNameMap.has(norm)) continue;
+    const entry = legacyMap.get(norm) ?? {
+      displayName: raw,
+      payments: [],
+      docs: [],
+    };
+    entry.docs.push(d);
+    legacyMap.set(norm, entry);
+  }
+
+  for (const [norm, entry] of legacyMap.entries()) {
+    const contractedAmount = entry.payments.reduce(
+      (sum, p) => sum + Math.max(0, Number(p.contractAmount) || 0),
+      0
+    );
+    const paidAmount = entry.payments.reduce(
+      (sum, p) => sum + Math.max(0, Number(p.paidAmount) || 0),
+      0
+    );
+    const expenseTotal = snapshot.expenses
+      .filter(
+        (e) =>
+          e.category === 'cogs' &&
+          (e.projectId === undefined || e.projectId === null) &&
+          e.projectRef.trim().toLowerCase() === norm
+      )
+      .reduce((sum, e) => sum + Math.max(0, Number(e.amount) || 0), 0);
+
+    items.push({
+      key: `legacy-${customerId}-${norm}`,
+      project: null,
+      projectId: null,
+      customerId,
+      name: entry.displayName,
+      status: 'legacy',
+      budget: contractedAmount,
+      contractedAmount,
+      paidAmount,
+      outstandingAmount: Math.max(0, contractedAmount - paidAmount),
+      paymentCount: entry.payments.length,
+      domainCount: 0,
+      quoteCount: entry.docs.filter((d) => d.docType === 'quote').length,
+      invoiceCount: entry.docs.filter((d) => d.docType === 'invoice').length,
+      expenseTotal,
+      isLegacyDerived: true,
+    });
+  }
+
+  return items;
+}
+
+export function getCustomerProjects(
+  customerId: number,
+  projects: Project[]
+): Project[] {
+  return projects.filter((p) => p.customerId === customerId);
+}

@@ -16,6 +16,7 @@ import { formatSmsStatusLabel } from '../utils/smsGatewayLogic';
 export type AdminTab =
   | 'overview'
   | 'customers'
+  | 'projects'
   | 'payments'
   | 'invoices'
   | 'domains'

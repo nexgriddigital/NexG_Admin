@@ -19,6 +19,7 @@ import {
   calculateDomainDaysRemaining,
   countDomainsNeedingAttention,
   formatMoney,
+  getCustomerProjects,
   getDomainExpiryStatus,
   getDomainStatusLabel,
   validateDomainInput,
@@ -49,6 +50,7 @@ export function DomainsView({
 
   const [form, setForm] = useState({
     customerId: snapshot.customers[0]?.id ?? 0,
+    projectId: null as number | null,
     domainName: '',
     registrar: 'Namecheap',
     registrationDate: new Date().toISOString().slice(0, 10),
@@ -57,6 +59,19 @@ export function DomainsView({
     autoRenew: false,
     notes: '',
   });
+
+  const projectMap = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const pr of snapshot.projects) {
+      map.set(pr.id, pr.name);
+    }
+    return map;
+  }, [snapshot.projects]);
+
+  const customerProjects = useMemo(
+    () => getCustomerProjects(Number(form.customerId), snapshot.projects),
+    [form.customerId, snapshot.projects]
+  );
 
   const alerts = useMemo(
     () => countDomainsNeedingAttention(snapshot.domains),
@@ -89,10 +104,13 @@ export function DomainsView({
 
   function openAddModal() {
     setEditingDomain(null);
+    const defaultCustomerId = snapshot.customers[0]?.id ?? 0;
+    const firstProj = getCustomerProjects(defaultCustomerId, snapshot.projects)[0];
     const oneYearOut = new Date();
     oneYearOut.setUTCFullYear(oneYearOut.getUTCFullYear() + 1);
     setForm({
-      customerId: snapshot.customers[0]?.id ?? 0,
+      customerId: defaultCustomerId,
+      projectId: firstProj?.id ?? null,
       domainName: '',
       registrar: 'Namecheap',
       registrationDate: new Date().toISOString().slice(0, 10),
@@ -109,6 +127,7 @@ export function DomainsView({
     setEditingDomain(d);
     setForm({
       customerId: d.customerId,
+      projectId: d.projectId ?? null,
       domainName: d.domainName,
       registrar: d.registrar,
       registrationDate: d.registrationDate || '',
@@ -125,6 +144,7 @@ export function DomainsView({
     e.preventDefault();
     const payload = {
       customerId: Number(form.customerId),
+      projectId: form.projectId,
       domainName: form.domainName,
       registrar: form.registrar,
       registrationDate: form.registrationDate,
@@ -334,6 +354,11 @@ export function DomainsView({
                         <div className="font-mono text-slate-400">
                           {d.customerPhone}
                         </div>
+                        {d.projectId && projectMap.get(d.projectId) && (
+                          <div className="text-blue-700 font-medium">
+                            {projectMap.get(d.projectId)}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3.5 text-xs text-slate-600">
                         {d.registrar}
@@ -421,9 +446,18 @@ export function DomainsView({
               <select
                 id="dom-customer"
                 value={form.customerId}
-                onChange={(e) =>
-                  setForm({ ...form, customerId: Number(e.target.value) })
-                }
+                onChange={(e) => {
+                  const nextCustomerId = Number(e.target.value);
+                  const nextProjects = getCustomerProjects(
+                    nextCustomerId,
+                    snapshot.projects
+                  );
+                  setForm({
+                    ...form,
+                    customerId: nextCustomerId,
+                    projectId: nextProjects[0]?.id ?? null,
+                  });
+                }}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
               >
                 {snapshot.customers.map((c) => (
@@ -454,6 +488,35 @@ export function DomainsView({
               />
             </div>
           </div>
+
+          {customerProjects.length > 0 && (
+            <div>
+              <label
+                htmlFor="dom-project"
+                className="block text-sm font-medium text-slate-700 mb-1"
+              >
+                Linked Customer Project (Optional)
+              </label>
+              <select
+                id="dom-project"
+                value={form.projectId ?? ''}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    projectId: e.target.value ? Number(e.target.value) : null,
+                  })
+                }
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+              >
+                <option value="">-- Customer-wide / No specific project --</option>
+                {customerProjects.map((pr) => (
+                  <option key={pr.id} value={pr.id}>
+                    {pr.name} ({pr.status.replace('_', ' ')})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>

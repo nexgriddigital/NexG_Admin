@@ -38,6 +38,44 @@ const SAMPLE_SNAPSHOT: AgencySnapshot = {
       createdAt: '2026-11-01T10:00:00.000Z',
     },
   ],
+  projects: [
+    {
+      id: 1,
+      customerId: 1,
+      customerName: 'Dawit Bekele',
+      name: 'Architecture Portfolio',
+      status: 'completed',
+      budget: 2000,
+      startDate: '2026-10-01',
+      deadlineDate: '2026-10-15',
+      description: '',
+      createdAt: '2026-10-01T00:00:00.000Z',
+    },
+    {
+      id: 2,
+      customerId: 2,
+      customerName: 'Sara Tadesse',
+      name: 'Clinic Portal',
+      status: 'active',
+      budget: 3000,
+      startDate: '2026-11-01',
+      deadlineDate: '2026-11-10',
+      description: '',
+      createdAt: '2026-11-01T00:00:00.000Z',
+    },
+    {
+      id: 3,
+      customerId: 2,
+      customerName: 'Sara Tadesse',
+      name: 'Phase 2 Booking',
+      status: 'planning',
+      budget: 1500,
+      startDate: '2026-11-28',
+      deadlineDate: '2026-12-20',
+      description: '',
+      createdAt: '2026-11-28T00:00:00.000Z',
+    },
+  ],
   payments: [
     {
       id: 1,
@@ -302,11 +340,15 @@ test('buildClientRevenueReport, buildDomainPortfolioReport, and buildOperationsR
     SAMPLE_SNAPSHOT.customers,
     SAMPLE_SNAPSHOT.payments,
     SAMPLE_SNAPSHOT.domains,
-    SAMPLE_SNAPSHOT.documents
+    SAMPLE_SNAPSHOT.documents,
+    SAMPLE_SNAPSHOT.projects
   );
   assert.equal(clients.totalClients, 2);
   assert.equal(clients.rows[0].customer.name, 'Dawit Bekele');
+  assert.equal(clients.rows[0].projectCount, 1);
   assert.equal(clients.rows[0].revenueSharePct, 66.7);
+  assert.equal(clients.rows[1].customer.name, 'Sara Tadesse');
+  assert.equal(clients.rows[1].projectCount, 2);
   assert.equal(clients.rows[1].outstandingTotal, 3500);
 
   const domains = buildDomainPortfolioReport(SAMPLE_SNAPSHOT.domains, ref);

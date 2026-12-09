@@ -17,6 +17,8 @@ import {
   type SmsDeliveryConfig,
 } from '../api/client';
 import {
+  buildCustomerProjectPortfolio,
+  formatMoney,
   getSmsSegmentInfo,
   interpolateSmsTemplate,
   SMS_MAX_CHARS,
@@ -37,6 +39,8 @@ function createIdempotencyKey(): string {
 export interface SmsComposerPrefill {
   category: SmsCategory;
   customerId: number | null;
+  projectId?: number | null;
+  domainId?: number | null;
   recipientName?: string;
   phone?: string;
   domain?: string;
@@ -70,6 +74,8 @@ export function SmsCenterView({
   const [customerId, setCustomerId] = useState<number | ''>(
     snapshot.customers[0]?.id ?? ''
   );
+  const [selectedProjectKey, setSelectedProjectKey] = useState<string>('');
+  const [selectedDomainId, setSelectedDomainId] = useState<number | ''>('');
   const [recipientName, setRecipientName] = useState(
     snapshot.customers[0]?.name ?? ''
   );
@@ -117,11 +123,66 @@ export function SmsCenterView({
     idempotencyKeyRef.current = createIdempotencyKey();
   }, [category, customerId, recipientName, phone, message]);
 
-  // Apply prefill from Domain/Payment/Customer/Document quick triggers
+  const customerPortfolio = useMemo(
+    () =>
+      customerId ? buildCustomerProjectPortfolio(Number(customerId), snapshot) : [],
+    [customerId, snapshot]
+  );
+
+  const customerDomains = useMemo(
+    () =>
+      customerId
+        ? snapshot.domains.filter((d) => d.customerId === Number(customerId))
+        : [],
+    [customerId, snapshot.domains]
+  );
+
+  // Apply prefill from Domain/Payment/Customer/Document/Project quick triggers
   useEffect(() => {
     if (!prefill) return;
     setCategory(prefill.category);
-    setCustomerId(prefill.customerId ?? '');
+    const nextCid = prefill.customerId ?? '';
+    setCustomerId(nextCid);
+
+    const portfolio = nextCid
+      ? buildCustomerProjectPortfolio(Number(nextCid), snapshot)
+      : [];
+    const domains = nextCid
+      ? snapshot.domains.filter((d) => d.customerId === Number(nextCid))
+      : [];
+
+    const matchedPortfolioItem =
+      (prefill.projectId != null
+        ? portfolio.find((item) => item.projectId === prefill.projectId)
+        : undefined) ||
+      (prefill.projectName
+        ? portfolio.find(
+            (item) =>
+              item.name.trim().toLowerCase() ===
+              prefill.projectName!.trim().toLowerCase()
+          )
+        : undefined) ||
+      portfolio[0];
+
+    const matchedDomain =
+      (prefill.domainId != null
+        ? domains.find((d) => d.id === prefill.domainId)
+        : undefined) ||
+      (prefill.domain
+        ? domains.find(
+            (d) =>
+              d.domainName.trim().toLowerCase() ===
+              prefill.domain!.trim().toLowerCase()
+          )
+        : undefined) ||
+      (matchedPortfolioItem?.projectId != null
+        ? domains.find((d) => d.projectId === matchedPortfolioItem.projectId)
+        : undefined) ||
+      domains[0];
+
+    setSelectedProjectKey(matchedPortfolioItem?.key ?? '');
+    setSelectedDomainId(matchedDomain?.id ?? '');
+
     const matchedCustomer = snapshot.customers.find(
       (c) => c.id === prefill.customerId
     );
@@ -135,13 +196,14 @@ export function SmsCenterView({
     setMessage(
       interpolateSmsTemplate(prefill.category, {
         customerName: name,
-        domain: prefill.domain,
-        expiryDate: prefill.expiryDate,
-        renewalFee: prefill.renewalFee,
-        projectName: prefill.projectName,
-        amountDue: prefill.amountDue,
-        amountPaid: prefill.amountPaid,
-        dueDate: prefill.dueDate,
+        domain: prefill.domain ?? matchedDomain?.domainName,
+        expiryDate: prefill.expiryDate ?? matchedDomain?.expiryDate,
+        renewalFee: prefill.renewalFee ?? matchedDomain?.renewalFee,
+        projectName: prefill.projectName ?? matchedPortfolioItem?.name,
+        amountDue: prefill.amountDue ?? matchedPortfolioItem?.outstandingAmount,
+        amountPaid: prefill.amountPaid ?? matchedPortfolioItem?.paidAmount,
+        dueDate:
+          prefill.dueDate ?? matchedPortfolioItem?.project?.deadlineDate,
         customNote: prefill.customNote,
         documentLink: prefill.documentLink,
         documentLinkLabel: prefill.documentLinkLabel,
@@ -149,15 +211,33 @@ export function SmsCenterView({
     );
     setError(null);
     setSuccessBanner(null);
-  }, [prefill, snapshot.customers]);
+  }, [prefill, snapshot]);
 
   // Initialize composer message on first load if empty
   useEffect(() => {
     if (!message && snapshot.customers.length > 0 && !prefill) {
       const c = snapshot.customers[0];
-      const domain = snapshot.domains.find((d) => d.customerId === c.id);
-      const payment = snapshot.payments.find((p) => p.customerId === c.id);
+      const portfolio = buildCustomerProjectPortfolio(c.id, snapshot);
+      const firstPortfolio = portfolio[0];
+      const domain =
+        (firstPortfolio?.projectId != null
+          ? snapshot.domains.find(
+              (d) =>
+                d.customerId === c.id && d.projectId === firstPortfolio.projectId
+            )
+          : undefined) || snapshot.domains.find((d) => d.customerId === c.id);
+      const payment =
+        (firstPortfolio?.projectId != null
+          ? snapshot.payments.find(
+              (p) =>
+                p.customerId === c.id &&
+                p.projectId === firstPortfolio.projectId
+            )
+          : undefined) || snapshot.payments.find((p) => p.customerId === c.id);
+
       setCustomerId(c.id);
+      setSelectedProjectKey(firstPortfolio?.key ?? '');
+      setSelectedDomainId(domain?.id ?? '');
       setRecipientName(c.name);
       setPhone(c.phone);
       setMessage(
@@ -166,12 +246,12 @@ export function SmsCenterView({
           domain: domain?.domainName,
           expiryDate: domain?.expiryDate,
           renewalFee: domain?.renewalFee,
-          projectName: payment?.projectTitle,
+          projectName: firstPortfolio?.name || payment?.projectTitle,
           amountDue: payment
             ? Math.max(0, payment.contractAmount - payment.paidAmount)
-            : 0,
-          amountPaid: payment?.paidAmount ?? 0,
-          dueDate: payment?.dueDate,
+            : firstPortfolio?.outstandingAmount ?? 0,
+          amountPaid: payment?.paidAmount ?? firstPortfolio?.paidAmount ?? 0,
+          dueDate: payment?.dueDate || firstPortfolio?.project?.deadlineDate,
           customNote,
         })
       );
@@ -184,14 +264,43 @@ export function SmsCenterView({
     nextCustomerId: number | '',
     nextCustomNote: string,
     overrideName?: string,
-    keepDocumentLink = true
+    keepDocumentLink = true,
+    overrideProjectKey?: string,
+    overrideDomainId?: number | ''
   ) {
     const cust = snapshot.customers.find((c) => c.id === nextCustomerId);
-    const domain = cust
-      ? snapshot.domains.find((d) => d.customerId === cust.id)
-      : undefined;
+    const portfolio = cust
+      ? buildCustomerProjectPortfolio(cust.id, snapshot)
+      : [];
+    const targetProjectKey =
+      overrideProjectKey !== undefined ? overrideProjectKey : selectedProjectKey;
+    const chosenProject =
+      portfolio.find((item) => item.key === targetProjectKey) || portfolio[0];
+
+    const domains = cust
+      ? snapshot.domains.filter((d) => d.customerId === cust.id)
+      : [];
+    const targetDomainId =
+      overrideDomainId !== undefined ? overrideDomainId : selectedDomainId;
+    const domain =
+      domains.find((d) => d.id === targetDomainId) ||
+      (chosenProject?.projectId != null
+        ? domains.find((d) => d.projectId === chosenProject.projectId)
+        : undefined) ||
+      domains[0];
+
     const payment = cust
-      ? snapshot.payments.find((p) => p.customerId === cust.id)
+      ? (chosenProject
+          ? snapshot.payments.find(
+              (p) =>
+                p.customerId === cust.id &&
+                ((chosenProject.projectId !== null &&
+                  p.projectId === chosenProject.projectId) ||
+                  p.projectTitle.trim().toLowerCase() ===
+                    chosenProject.name.trim().toLowerCase())
+            )
+          : undefined) ||
+        snapshot.payments.find((p) => p.customerId === cust.id)
       : undefined;
 
     const name = cust?.name || overrideName || recipientName || 'Client';
@@ -201,12 +310,12 @@ export function SmsCenterView({
         domain: domain?.domainName,
         expiryDate: domain?.expiryDate,
         renewalFee: domain?.renewalFee,
-        projectName: payment?.projectTitle,
+        projectName: chosenProject?.name || payment?.projectTitle,
         amountDue: payment
           ? Math.max(0, payment.contractAmount - payment.paidAmount)
-          : 0,
-        amountPaid: payment?.paidAmount ?? 0,
-        dueDate: payment?.dueDate,
+          : chosenProject?.outstandingAmount ?? 0,
+        amountPaid: payment?.paidAmount ?? chosenProject?.paidAmount ?? 0,
+        dueDate: payment?.dueDate || chosenProject?.project?.deadlineDate,
         customNote: nextCustomNote,
         documentLink: keepDocumentLink ? docLink : undefined,
         documentLinkLabel: keepDocumentLink ? docLinkLabel : undefined,
@@ -219,9 +328,11 @@ export function SmsCenterView({
     setDocLinkLabel('');
     if (!val) {
       setCustomerId('');
+      setSelectedProjectKey('');
+      setSelectedDomainId('');
       setRecipientName('');
       setPhone('');
-      regenerateFromSelection(category, '', customNote, 'Client', false);
+      regenerateFromSelection(category, '', customNote, 'Client', false, '', '');
       return;
     }
     const id = Number(val);
@@ -231,7 +342,66 @@ export function SmsCenterView({
       setRecipientName(cust.name);
       setPhone(cust.phone);
     }
-    regenerateFromSelection(category, id, customNote, undefined, false);
+    const portfolio = buildCustomerProjectPortfolio(id, snapshot);
+    const firstKey = portfolio[0]?.key ?? '';
+    const firstProjId = portfolio[0]?.projectId ?? null;
+    const custDomains = snapshot.domains.filter((d) => d.customerId === id);
+    const matchedDom =
+      (firstProjId != null
+        ? custDomains.find((d) => d.projectId === firstProjId)
+        : undefined) || custDomains[0];
+    const nextDomId = matchedDom?.id ?? '';
+
+    setSelectedProjectKey(firstKey);
+    setSelectedDomainId(nextDomId);
+    regenerateFromSelection(
+      category,
+      id,
+      customNote,
+      undefined,
+      false,
+      firstKey,
+      nextDomId
+    );
+  }
+
+  function handleProjectSelectionChange(nextKey: string) {
+    setSelectedProjectKey(nextKey);
+    const portfolio = customerId
+      ? buildCustomerProjectPortfolio(Number(customerId), snapshot)
+      : [];
+    const chosen = portfolio.find((item) => item.key === nextKey);
+    const linkedDom =
+      chosen?.projectId != null
+        ? customerDomains.find((d) => d.projectId === chosen.projectId)
+        : undefined;
+    const nextDomainId = linkedDom ? linkedDom.id : selectedDomainId;
+    if (linkedDom) {
+      setSelectedDomainId(linkedDom.id);
+    }
+    regenerateFromSelection(
+      category,
+      customerId,
+      customNote,
+      undefined,
+      true,
+      nextKey,
+      nextDomainId
+    );
+  }
+
+  function handleDomainSelectionChange(nextDomVal: string) {
+    const nextDomId = nextDomVal ? Number(nextDomVal) : '';
+    setSelectedDomainId(nextDomId);
+    regenerateFromSelection(
+      category,
+      customerId,
+      customNote,
+      undefined,
+      true,
+      selectedProjectKey,
+      nextDomId
+    );
   }
 
   function handleCategorySelect(nextCat: SmsCategory) {
@@ -459,6 +629,72 @@ export function SmsCenterView({
               ))}
             </select>
           </div>
+
+          {customerId !== '' &&
+            (customerPortfolio.length > 0 || customerDomains.length > 0) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {customerPortfolio.length > 0 && (
+                  <div
+                    className={
+                      customerDomains.length === 0 ? 'sm:col-span-2' : ''
+                    }
+                  >
+                    <label
+                      htmlFor="sms-project"
+                      className="block text-xs font-medium text-slate-600 mb-1"
+                    >
+                      Project ({customerPortfolio.length})
+                    </label>
+                    <select
+                      id="sms-project"
+                      value={selectedProjectKey}
+                      onChange={(e) =>
+                        handleProjectSelectionChange(e.target.value)
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+                    >
+                      {customerPortfolio.map((item) => (
+                        <option key={item.key} value={item.key}>
+                          {item.name}
+                          {item.outstandingAmount > 0
+                            ? ` (Due ${formatMoney(item.outstandingAmount)})`
+                            : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {customerDomains.length > 0 && (
+                  <div
+                    className={
+                      customerPortfolio.length === 0 ? 'sm:col-span-2' : ''
+                    }
+                  >
+                    <label
+                      htmlFor="sms-domain"
+                      className="block text-xs font-medium text-slate-600 mb-1"
+                    >
+                      Domain ({customerDomains.length})
+                    </label>
+                    <select
+                      id="sms-domain"
+                      value={selectedDomainId}
+                      onChange={(e) =>
+                        handleDomainSelectionChange(e.target.value)
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+                    >
+                      {customerDomains.map((dom) => (
+                        <option key={dom.id} value={dom.id}>
+                          {dom.domainName} ({dom.expiryDate})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
