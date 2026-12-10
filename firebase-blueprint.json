@@ -85,6 +85,8 @@
         "dueDate": { "type": "string", "maxLength": 20 },
         "paidDate": { "type": "string", "maxLength": 20 },
         "method": { "type": "string", "maxLength": 180 },
+        "creditedAccountId": { "type": "number", "description": "Optional BankBalance ID credited for this payment." },
+        "creditedAccountLabel": { "type": "string", "maxLength": 200, "description": "Recorded label of the account credited." },
         "reference": { "type": "string", "maxLength": 120 },
         "notes": { "type": "string", "maxLength": 2000 },
         "createdAt": { "type": "string", "format": "date-time" },

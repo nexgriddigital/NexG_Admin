@@ -1105,6 +1105,9 @@ function buildAllJournalLines(
       const channelDesc = parsed.bankName
         ? `${parsed.method} (${parsed.bankName})`
         : parsed.method || 'Cash';
+      const creditedDesc = p.creditedAccountLabel?.trim()
+        ? ` -> ${p.creditedAccountLabel.trim()}`
+        : '';
       const entryId = `PAY-COL-${p.id}`;
       lines.push(
         {
@@ -1117,7 +1120,7 @@ function buildAllJournalLines(
           sourceLabel: 'Client Receipt',
           accountCode: '1010',
           accountName: getAccountName('1010'),
-          description: `Payment received via ${channelDesc} — ${projectLabel}`,
+          description: `Payment received via ${channelDesc}${creditedDesc} — ${projectLabel}`,
           counterparty: customerLabel,
           reference: p.reference?.trim() || parsed.method || `PAY-${p.id}`,
           debit: paid,

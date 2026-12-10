@@ -34,6 +34,7 @@ import {
   auth,
   db,
   handleFirestoreError,
+  withOfflineRetry,
 } from '../lib/firebase';
 import type {
   AgencySnapshot,
@@ -60,7 +61,9 @@ import {
   calculateDocumentTotals,
   computeInvoiceStatus,
   computePaymentStatus,
+  computeUpdatedBankBalance,
   emailToDocId,
+  formatBankDepositLabel,
   generateNextDocumentNumber,
   normalizeSmsMsisdn,
   validateBankBalanceInput,
@@ -610,7 +613,9 @@ export async function resolveAuthorizedUser(
   const key = emailToDocId(email);
   const userPath = `teamUsers/${key}`;
   try {
-    const snap = await getDoc(doc(db, 'teamUsers', key));
+    const snap = await withOfflineRetry(() =>
+      getDoc(doc(db, 'teamUsers', key))
+    );
     if (!snap.exists()) {
       return {
         user: null,
@@ -794,6 +799,8 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
       dueDate: offsetIsoDate(-15),
       paidDate: offsetIsoDate(-16),
       method: 'Bank Transfer — Commercial Bank of Ethiopia (CBE-90412)',
+      creditedAccountId: 1,
+      creditedAccountLabel: 'CBE Agency Operating — Commercial Bank of Ethiopia (100048291042)',
       reference: 'CBE-90412',
       notes: 'Final milestone settled in full',
     },
@@ -807,6 +814,8 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
       dueDate: offsetIsoDate(10),
       paidDate: offsetIsoDate(-5),
       method: 'Telebirr',
+      creditedAccountId: 3,
+      creditedAccountLabel: 'Telebirr Merchant Wallet — Ethio Telecom (Telebirr) (+251911245890)',
       reference: 'TELE-7712',
       notes: '60% deposit paid, 40% due upon staging sign-off',
     },
@@ -820,6 +829,8 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
       dueDate: offsetIsoDate(-4),
       paidDate: offsetIsoDate(-20),
       method: 'Bank Transfer — Awash Bank (AWASH-331)',
+      creditedAccountId: 2,
+      creditedAccountLabel: 'Awash Bank Operations — Awash Bank (0132098412500)',
       reference: 'AWASH-331',
       notes: 'Balance overdue after deployment',
     },
@@ -833,6 +844,8 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
       dueDate: offsetIsoDate(-25),
       paidDate: offsetIsoDate(-26),
       method: 'Bank Transfer — Commercial Bank of Ethiopia (CBE-88104)',
+      creditedAccountId: 1,
+      creditedAccountLabel: 'CBE Agency Operating — Commercial Bank of Ethiopia (100048291042)',
       reference: 'CBE-88104',
       notes: 'Paid in full',
     },
@@ -846,6 +859,8 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
       dueDate: offsetIsoDate(14),
       paidDate: '',
       method: 'Cash',
+      creditedAccountId: null,
+      creditedAccountLabel: '',
       reference: '',
       notes: 'Awaiting initial 50% kickoff invoice',
     },
@@ -1273,21 +1288,32 @@ export async function ensureInitialAgencyDataSeeded(
   role: 'master' | 'staff'
 ): Promise<void> {
   if (role !== 'master') return;
+  const metaRef = doc(db, 'meta', 'config');
+  let metaSnap;
   try {
-    const metaRef = doc(db, 'meta', 'config');
-    const metaSnap = await getDoc(metaRef);
-    if (metaSnap.exists()) {
-      return;
-    }
-    const custSnap = await getDocs(collection(db, 'customers'));
+    metaSnap = await withOfflineRetry(() => getDoc(metaRef));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, 'meta/config');
+  }
+
+  if (metaSnap.exists()) {
+    return;
+  }
+
+  try {
+    const custSnap = await withOfflineRetry(() =>
+      getDocs(collection(db, 'customers'))
+    );
     if (custSnap.empty) {
       await seedDemoRecordsBatch(false);
     } else {
-      await setDoc(metaRef, {
-        demoSeeded: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await withOfflineRetry(() =>
+        setDoc(metaRef, {
+          demoSeeded: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'meta/config');
@@ -1306,17 +1332,19 @@ export async function fetchSnapshot(): Promise<AgencySnapshot> {
       docsSnap,
       publicDocsSnap,
       bankBalancesSnap,
-    ] = await Promise.all([
-      getDocs(query(collection(db, 'customers'), orderBy('id', 'desc'))),
-      getDocs(query(collection(db, 'projects'), orderBy('id', 'desc'))),
-      getDocs(query(collection(db, 'payments'), orderBy('id', 'desc'))),
-      getDocs(query(collection(db, 'domains'), orderBy('expiryDate', 'asc'))),
-      getDocs(query(collection(db, 'expenses'), orderBy('expenseDate', 'desc'))),
-      getDocs(query(collection(db, 'smsLogs'), orderBy('id', 'desc'))),
-      getDocs(query(collection(db, 'documents'), orderBy('id', 'desc'))),
-      getDocs(collection(db, 'publicDocuments')),
-      getDocs(query(collection(db, 'bankBalances'), orderBy('id', 'desc'))),
-    ]);
+    ] = await withOfflineRetry(() =>
+      Promise.all([
+        getDocs(query(collection(db, 'customers'), orderBy('id', 'desc'))),
+        getDocs(query(collection(db, 'projects'), orderBy('id', 'desc'))),
+        getDocs(query(collection(db, 'payments'), orderBy('id', 'desc'))),
+        getDocs(query(collection(db, 'domains'), orderBy('expiryDate', 'asc'))),
+        getDocs(query(collection(db, 'expenses'), orderBy('expenseDate', 'desc'))),
+        getDocs(query(collection(db, 'smsLogs'), orderBy('id', 'desc'))),
+        getDocs(query(collection(db, 'documents'), orderBy('id', 'desc'))),
+        getDocs(collection(db, 'publicDocuments')),
+        getDocs(query(collection(db, 'bankBalances'), orderBy('id', 'desc'))),
+      ])
+    );
 
     const customers: Customer[] = customersSnap.docs.map((s) => {
       const d = s.data();
@@ -1382,6 +1410,8 @@ export async function fetchSnapshot(): Promise<AgencySnapshot> {
         dueDate,
         paidDate: String(d.paidDate || ''),
         method: String(d.method || ''),
+        creditedAccountId: normalizeOptionalProjectId(d.creditedAccountId),
+        creditedAccountLabel: String(d.creditedAccountLabel || ''),
         reference: String(d.reference || ''),
         notes: String(d.notes || ''),
         status: computePaymentStatus(contractAmount, paidAmount, dueDate),
@@ -1872,37 +1902,101 @@ export async function createPayment(data: {
   dueDate: string;
   paidDate: string;
   method: string;
+  creditedAccountId?: number | null;
+  creditedAccountLabel?: string;
   reference: string;
   notes: string;
+  creditBankBalanceId?: number | null;
 }): Promise<AgencySnapshot> {
   const err = validatePaymentInput(data);
   if (err) throw new Error(err);
 
   const id = generateNumericId();
   const path = `payments/${id}`;
+  const paidAmt = Math.max(0, Number(data.paidAmount) || 0);
+  const bankId =
+    data.creditBankBalanceId &&
+    Number.isFinite(Number(data.creditBankBalanceId)) &&
+    Number(data.creditBankBalanceId) > 0 &&
+    paidAmt > 0
+      ? Number(data.creditBankBalanceId)
+      : null;
+
   try {
-    const custSnap = await getDoc(doc(db, 'customers', String(data.customerId)));
+    const [custSnap, bankSnap] = await Promise.all([
+      getDoc(doc(db, 'customers', String(data.customerId))),
+      bankId ? getDoc(doc(db, 'bankBalances', String(bankId))) : Promise.resolve(null),
+    ]);
     if (!custSnap.exists()) {
       throw new Error('Selected customer does not exist.');
     }
+    if (bankId && (!bankSnap || !bankSnap.exists())) {
+      throw new Error('Selected banking account was not found.');
+    }
 
-    await setDoc(doc(db, 'payments', String(id)), {
+    const effectiveDate = clip(
+      data.paidDate && data.paidDate.trim().length >= 4
+        ? data.paidDate
+        : new Date().toISOString().slice(0, 10),
+      20
+    );
+
+    const recordedAccountId =
+      normalizeOptionalProjectId(data.creditedAccountId) ?? bankId;
+    let recordedAccountLabel = clip(data.creditedAccountLabel, 200);
+    if (!recordedAccountLabel && bankSnap && bankSnap.exists()) {
+      const bd = bankSnap.data();
+      recordedAccountLabel = clip(
+        formatBankDepositLabel({
+          id: Number(bd.id),
+          accountName: String(bd.accountName || ''),
+          bankName: String(bd.bankName || ''),
+          accountNumber: String(bd.accountNumber || ''),
+          accountType: (bd.accountType || 'bank') as BankAccountType,
+          balance: Number(bd.balance) || 0,
+          asOfDate: String(bd.asOfDate || ''),
+          notes: String(bd.notes || ''),
+          createdAt: '',
+        }),
+        200
+      );
+    }
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'payments', String(id)), {
       id,
       customerId: Number(data.customerId),
       projectId: normalizeOptionalProjectId(data.projectId),
       projectTitle: clip(data.projectTitle, 200),
       contractAmount: Number(data.contractAmount),
-      paidAmount: Math.max(0, Number(data.paidAmount) || 0),
+      paidAmount: paidAmt,
       dueDate: clip(data.dueDate, 20),
       paidDate: clip(data.paidDate, 20),
       method: clip(data.method || 'Cash', 180),
+      creditedAccountId: recordedAccountId,
+      creditedAccountLabel: recordedAccountLabel,
       reference: clip(data.reference, 120),
       notes: clip(data.notes, 2000),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+
+    if (bankId && bankSnap && bankSnap.exists()) {
+      const currentBalance = Number(bankSnap.data().balance) || 0;
+      batch.update(doc(db, 'bankBalances', String(bankId)), {
+        balance: computeUpdatedBankBalance(currentBalance, paidAmt),
+        asOfDate: effectiveDate,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
   } catch (error) {
-    if (error instanceof Error && error.message === 'Selected customer does not exist.') {
+    if (
+      error instanceof Error &&
+      (error.message === 'Selected customer does not exist.' ||
+        error.message === 'Selected banking account was not found.')
+    ) {
       throw error;
     }
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -1921,16 +2015,45 @@ export async function updatePayment(
     dueDate: string;
     paidDate: string;
     method: string;
+    creditedAccountId?: number | null;
+    creditedAccountLabel?: string;
     reference: string;
     notes: string;
+    creditBankBalanceId?: number | null;
+    bankBalanceDelta?: number;
   }
 ): Promise<AgencySnapshot> {
   const err = validatePaymentInput(data);
   if (err) throw new Error(err);
 
   const path = `payments/${id}`;
+  const bankId =
+    data.creditBankBalanceId &&
+    Number.isFinite(Number(data.creditBankBalanceId)) &&
+    Number(data.creditBankBalanceId) > 0
+      ? Number(data.creditBankBalanceId)
+      : null;
+  const delta = Number(data.bankBalanceDelta) || 0;
+  const shouldAdjustBalance = Boolean(bankId && Number.isFinite(delta) && Math.abs(delta) >= 0.01);
+
   try {
-    await updateDoc(doc(db, 'payments', String(id)), {
+    const bankSnap = shouldAdjustBalance && bankId
+      ? await getDoc(doc(db, 'bankBalances', String(bankId)))
+      : null;
+
+    if (shouldAdjustBalance && (!bankSnap || !bankSnap.exists())) {
+      throw new Error('Selected banking account was not found.');
+    }
+
+    const effectiveDate = clip(
+      data.paidDate && data.paidDate.trim().length >= 4
+        ? data.paidDate
+        : new Date().toISOString().slice(0, 10),
+      20
+    );
+
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'payments', String(id)), {
       customerId: Number(data.customerId),
       projectId: normalizeOptionalProjectId(data.projectId),
       projectTitle: clip(data.projectTitle, 200),
@@ -1939,11 +2062,30 @@ export async function updatePayment(
       dueDate: clip(data.dueDate, 20),
       paidDate: clip(data.paidDate, 20),
       method: clip(data.method || 'Cash', 180),
+      creditedAccountId: normalizeOptionalProjectId(data.creditedAccountId),
+      creditedAccountLabel: clip(data.creditedAccountLabel, 200),
       reference: clip(data.reference, 120),
       notes: clip(data.notes, 2000),
       updatedAt: serverTimestamp(),
     });
+
+    if (shouldAdjustBalance && bankId && bankSnap && bankSnap.exists()) {
+      const currentBalance = Number(bankSnap.data().balance) || 0;
+      batch.update(doc(db, 'bankBalances', String(bankId)), {
+        balance: computeUpdatedBankBalance(currentBalance, delta),
+        asOfDate: effectiveDate,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
   } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message === 'Selected banking account was not found.'
+    ) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
   return fetchSnapshot();
@@ -3201,8 +3343,11 @@ export async function recordInvoicePayment(
     paymentAmount: number;
     paidDate: string;
     method: string;
+    creditedAccountId?: number | null;
+    creditedAccountLabel?: string;
     reference: string;
     syncToLedger: boolean;
+    creditBankBalanceId?: number | null;
   }
 ): Promise<AgencySnapshot> {
   const paymentAmount = Number(data.paymentAmount);
@@ -3210,15 +3355,28 @@ export async function recordInvoicePayment(
     throw new Error('Payment amount must be greater than zero.');
   }
 
+  const bankId =
+    data.creditBankBalanceId &&
+    Number.isFinite(Number(data.creditBankBalanceId)) &&
+    Number(data.creditBankBalanceId) > 0
+      ? Number(data.creditBankBalanceId)
+      : null;
+
   const path = `documents/${id}`;
   try {
-    const docSnap = await getDoc(doc(db, 'documents', String(id)));
+    const [docSnap, bankSnap] = await Promise.all([
+      getDoc(doc(db, 'documents', String(id))),
+      bankId ? getDoc(doc(db, 'bankBalances', String(bankId))) : Promise.resolve(null),
+    ]);
     if (!docSnap.exists()) {
       throw new Error('Invoice not found.');
     }
     const d = docSnap.data();
     if (d.docType !== 'invoice') {
       throw new Error('Payments can only be recorded on invoices.');
+    }
+    if (bankId && (!bankSnap || !bankSnap.exists())) {
+      throw new Error('Selected banking account was not found.');
     }
 
     const items = sanitizeDocumentItems((d.items || []) as DocumentLineItem[]);
@@ -3235,6 +3393,33 @@ export async function recordInvoicePayment(
       nextPaid,
       String(d.dueOrValidDate || '')
     );
+    const effectivePaidDate = clip(
+      data.paidDate && data.paidDate.trim().length >= 4
+        ? data.paidDate
+        : new Date().toISOString().slice(0, 10),
+      20
+    );
+
+    const recordedAccountId =
+      normalizeOptionalProjectId(data.creditedAccountId) ?? bankId;
+    let recordedAccountLabel = clip(data.creditedAccountLabel, 200);
+    if (!recordedAccountLabel && bankSnap && bankSnap.exists()) {
+      const bd = bankSnap.data();
+      recordedAccountLabel = clip(
+        formatBankDepositLabel({
+          id: Number(bd.id),
+          accountName: String(bd.accountName || ''),
+          bankName: String(bd.bankName || ''),
+          accountNumber: String(bd.accountNumber || ''),
+          accountType: (bd.accountType || 'bank') as BankAccountType,
+          balance: Number(bd.balance) || 0,
+          asOfDate: String(bd.asOfDate || ''),
+          notes: String(bd.notes || ''),
+          createdAt: '',
+        }),
+        200
+      );
+    }
 
     const batch = writeBatch(db);
     batch.update(doc(db, 'documents', String(id)), {
@@ -3262,14 +3447,22 @@ export async function recordInvoicePayment(
         contractAmount: totals.total,
         paidAmount: nextPaid,
         dueDate: clip(String(d.dueOrValidDate || ''), 20),
-        paidDate: clip(
-          data.paidDate || new Date().toISOString().slice(0, 10),
-          20
-        ),
+        paidDate: effectivePaidDate,
         method: clip(data.method || 'Cash', 180),
+        creditedAccountId: recordedAccountId,
+        creditedAccountLabel: recordedAccountLabel,
         reference: clip(data.reference, 120),
         notes: clip(`Recorded from Invoice ${d.docNumber}`, 2000),
         createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (bankId && bankSnap && bankSnap.exists()) {
+      const currentBalance = Number(bankSnap.data().balance) || 0;
+      batch.update(doc(db, 'bankBalances', String(bankId)), {
+        balance: computeUpdatedBankBalance(currentBalance, paymentAmount),
+        asOfDate: effectivePaidDate,
         updatedAt: serverTimestamp(),
       });
     }
@@ -3279,7 +3472,8 @@ export async function recordInvoicePayment(
     if (
       error instanceof Error &&
       (error.message === 'Invoice not found.' ||
-        error.message === 'Payments can only be recorded on invoices.')
+        error.message === 'Payments can only be recorded on invoices.' ||
+        error.message === 'Selected banking account was not found.')
     ) {
       throw error;
     }

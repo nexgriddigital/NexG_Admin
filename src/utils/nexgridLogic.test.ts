@@ -9,26 +9,42 @@ import {
   calculateDomainDaysRemaining,
   calculateFinancialSummary,
   calculatePaymentSummary,
+  computeBankBalanceDeltaForPayment,
   computeInvoiceStatus,
   computePaymentStatus,
+  computeUpdatedBankBalance,
+  CREDITED_ACCOUNT_CASH_ON_HAND_LABEL,
+  CREDITED_ACCOUNT_CASH_ON_HAND_VALUE,
+  CREDITED_ACCOUNT_EXTERNAL_LABEL,
+  CREDITED_ACCOUNT_EXTERNAL_VALUE,
   DIGITAL_WALLET_PRESETS,
   emailToDocId,
   ETHIOPIAN_BANK_PRESETS,
+  formatBankDepositLabel,
+  formatFirestoreErrorMessage,
   formatMoney,
   formatPaymentMethod,
+  formatSavedCreditedAccountValue,
   generateNextDocumentNumber,
   getBankAccountTypeLabel,
   getCustomerProjects,
+  getDefaultCreditedAccountValueForMethod,
   getDocumentWatermarkLabel,
   getDomainExpiryStatus,
+  getMatchingBankAccountsForPaymentMethod,
+  getPreferredBankAccountTypeForMethod,
   getProjectStatusLabel,
   getSmsSegmentInfo,
+  inferCreditedAccountValueFromPayment,
   interpolateSmsTemplate,
   normalizeSmsMsisdn,
   parsePaymentMethod,
+  parseSavedCreditedAccountId,
   PAYMENT_METHOD_CHOICES,
+  resolveCreditedAccountSelection,
   SMS_MAX_CHARS,
   validateBankBalanceInput,
+  validateCreditedAccountSelection,
   validateCustomerInput,
   validateDocumentInput,
   validateDomainInput,
@@ -731,3 +747,289 @@ test('ETHIOPIAN_BANK_PRESETS and DIGITAL_WALLET_PRESETS provide all Ethiopian ba
   assert.equal(telebirr.swiftOrShortcode, '*127#');
 });
 
+test('payment-to-banking helpers match accounts by channel and compute updated balances cleanly', () => {
+  assert.equal(getPreferredBankAccountTypeForMethod('Bank Transfer'), 'bank');
+  assert.equal(getPreferredBankAccountTypeForMethod('Cheque'), 'bank');
+  assert.equal(getPreferredBankAccountTypeForMethod('Telebirr'), 'mobile_money');
+  assert.equal(getPreferredBankAccountTypeForMethod('Cash'), 'cash');
+
+  const accounts = [
+    {
+      id: 1,
+      accountName: 'CBE Operating',
+      bankName: 'Commercial Bank of Ethiopia',
+      accountNumber: '1000123456789',
+      accountType: 'bank' as const,
+      balance: 2128.55,
+      asOfDate: '2026-12-01',
+      status: 'active' as const,
+      notes: '',
+      createdAt: '2026-12-01',
+    },
+    {
+      id: 2,
+      accountName: 'Old Inactive Bank',
+      bankName: 'Dashen Bank',
+      accountNumber: '5000111222',
+      accountType: 'bank' as const,
+      balance: 0,
+      asOfDate: '2026-12-01',
+      status: 'inactive' as const,
+      notes: '',
+      createdAt: '2026-12-01',
+    },
+    {
+      id: 3,
+      accountName: 'Telebirr Merchant',
+      bankName: 'Ethio Telecom (Telebirr)',
+      accountNumber: '+251911245890',
+      accountType: 'mobile_money' as const,
+      balance: 950,
+      asOfDate: '2026-12-01',
+      status: 'active' as const,
+      notes: '',
+      createdAt: '2026-12-01',
+    },
+    {
+      id: 4,
+      accountName: 'Office Petty Cash',
+      bankName: 'Agency Petty Cash',
+      accountNumber: '',
+      accountType: 'cash' as const,
+      balance: 400,
+      asOfDate: '2026-12-01',
+      status: 'active' as const,
+      notes: '',
+      createdAt: '2026-12-01',
+    },
+  ];
+
+  const bankMatch = getMatchingBankAccountsForPaymentMethod('Bank Transfer', accounts);
+  assert.equal(bankMatch.activeAll.length, 3);
+  assert.deepEqual(
+    bankMatch.matching.map((a) => a.id),
+    [1]
+  );
+  assert.deepEqual(
+    bankMatch.others.map((a) => a.id),
+    [3, 4]
+  );
+
+  const walletMatch = getMatchingBankAccountsForPaymentMethod('Telebirr', accounts);
+  assert.deepEqual(
+    walletMatch.matching.map((a) => a.id),
+    [3]
+  );
+
+  assert.equal(computeUpdatedBankBalance(2128.55, 11000.1), 13128.65);
+  assert.equal(computeUpdatedBankBalance(100, -150), 0);
+
+  assert.equal(
+    formatBankDepositLabel(accounts[0]),
+    'CBE Operating — Commercial Bank of Ethiopia (1000123456789)'
+  );
+  assert.equal(
+    formatBankDepositLabel(accounts[3]),
+    'Office Petty Cash — Agency Petty Cash'
+  );
+});
+
+test('credited account selection, resolution, inference, validation, and balance delta helpers work cleanly', () => {
+  const accounts = [
+    {
+      id: 1,
+      accountName: 'CBE Operating',
+      bankName: 'Commercial Bank of Ethiopia',
+      accountNumber: '100048291042',
+      accountType: 'bank' as const,
+      balance: 2500,
+      asOfDate: '2026-12-01',
+      status: 'active' as const,
+      notes: '',
+      createdAt: '2026-12-01',
+    },
+    {
+      id: 3,
+      accountName: 'Telebirr Merchant',
+      bankName: 'Ethio Telecom (Telebirr)',
+      accountNumber: '+251911245890',
+      accountType: 'mobile_money' as const,
+      balance: 800,
+      asOfDate: '2026-12-01',
+      status: 'active' as const,
+      notes: '',
+      createdAt: '2026-12-01',
+    },
+  ];
+
+  assert.equal(formatSavedCreditedAccountValue(1), 'account:1');
+  assert.equal(parseSavedCreditedAccountId('account:1'), 1);
+  assert.equal(parseSavedCreditedAccountId(CREDITED_ACCOUNT_CASH_ON_HAND_VALUE), null);
+  assert.equal(parseSavedCreditedAccountId(''), null);
+
+  assert.equal(
+    getDefaultCreditedAccountValueForMethod('Bank Transfer', accounts),
+    'account:1'
+  );
+  assert.equal(
+    getDefaultCreditedAccountValueForMethod('Telebirr', accounts),
+    'account:3'
+  );
+  // No cash account configured -> defaults to Cash on Hand choice in the list
+  assert.equal(
+    getDefaultCreditedAccountValueForMethod('Cash', accounts),
+    CREDITED_ACCOUNT_CASH_ON_HAND_VALUE
+  );
+
+  const savedResolution = resolveCreditedAccountSelection({
+    selectionValue: 'account:1',
+    bankBalances: accounts,
+  });
+  assert.equal(savedResolution.creditedAccountId, 1);
+  assert.equal(
+    savedResolution.creditedAccountLabel,
+    'CBE Operating — Commercial Bank of Ethiopia (100048291042)'
+  );
+  assert.equal(savedResolution.bankBalance?.id, 1);
+
+  const cashResolution = resolveCreditedAccountSelection({
+    selectionValue: CREDITED_ACCOUNT_CASH_ON_HAND_VALUE,
+    bankBalances: accounts,
+  });
+  assert.equal(cashResolution.creditedAccountId, null);
+  assert.equal(cashResolution.creditedAccountLabel, CREDITED_ACCOUNT_CASH_ON_HAND_LABEL);
+
+  const extBankResolution = resolveCreditedAccountSelection({
+    selectionValue: CREDITED_ACCOUNT_EXTERNAL_VALUE,
+    bankBalances: accounts,
+    method: 'Bank Transfer',
+    bankName: 'Dashen Bank',
+    bankAccount: '99887766',
+  });
+  assert.equal(extBankResolution.creditedAccountId, null);
+  assert.equal(
+    extBankResolution.creditedAccountLabel,
+    'External Bank — Dashen Bank (99887766)'
+  );
+
+  const genericExtResolution = resolveCreditedAccountSelection({
+    selectionValue: CREDITED_ACCOUNT_EXTERNAL_VALUE,
+    bankBalances: accounts,
+    method: 'Cheque',
+  });
+  assert.equal(genericExtResolution.creditedAccountLabel, CREDITED_ACCOUNT_EXTERNAL_LABEL);
+
+  // Validation requires a selection when paidAmount > 0, allows empty when paidAmount === 0
+  assert.ok(validateCreditedAccountSelection(500, ''));
+  assert.equal(validateCreditedAccountSelection(500, 'account:1'), null);
+  assert.equal(validateCreditedAccountSelection(0, ''), null);
+
+  // Inference from explicit ID, Cash label, legacy Bank Transfer string
+  assert.equal(
+    inferCreditedAccountValueFromPayment(
+      {
+        creditedAccountId: 3,
+        creditedAccountLabel: 'Telebirr Merchant',
+        method: 'Telebirr',
+        paidAmount: 800,
+      },
+      accounts
+    ),
+    'account:3'
+  );
+  assert.equal(
+    inferCreditedAccountValueFromPayment(
+      {
+        creditedAccountId: null,
+        creditedAccountLabel: CREDITED_ACCOUNT_CASH_ON_HAND_LABEL,
+        method: 'Cash',
+        paidAmount: 200,
+      },
+      accounts
+    ),
+    CREDITED_ACCOUNT_CASH_ON_HAND_VALUE
+  );
+  assert.equal(
+    inferCreditedAccountValueFromPayment(
+      {
+        method: 'Bank Transfer — Commercial Bank of Ethiopia (100048291042)',
+        paidAmount: 1000,
+      },
+      accounts
+    ),
+    'account:1'
+  );
+
+  // Balance delta computation on create & edit
+  assert.equal(
+    computeBankBalanceDeltaForPayment({
+      isEditing: false,
+      applyBalanceUpdate: true,
+      previousPaidAmount: 0,
+      nextPaidAmount: 1500,
+      previousAccountId: null,
+      nextAccountId: 1,
+    }),
+    1500
+  );
+  assert.equal(
+    computeBankBalanceDeltaForPayment({
+      isEditing: true,
+      applyBalanceUpdate: true,
+      previousPaidAmount: 1000,
+      nextPaidAmount: 1500,
+      previousAccountId: 1,
+      nextAccountId: 1,
+    }),
+    500
+  );
+  assert.equal(
+    computeBankBalanceDeltaForPayment({
+      isEditing: true,
+      applyBalanceUpdate: true,
+      previousPaidAmount: 1000,
+      nextPaidAmount: 1500,
+      previousAccountId: null,
+      nextAccountId: 3,
+    }),
+    1500
+  );
+  assert.equal(
+    computeBankBalanceDeltaForPayment({
+      isEditing: true,
+      applyBalanceUpdate: false,
+      previousPaidAmount: 1000,
+      nextPaidAmount: 1500,
+      previousAccountId: 1,
+      nextAccountId: 1,
+    }),
+    0
+  );
+});
+
+test('formatFirestoreErrorMessage turns offline and permission JSON errors into friendly messages', () => {
+  const offlineJson = JSON.stringify({
+    error: 'Failed to get document because the client is offline.',
+    operationType: 'write',
+    path: 'meta/config',
+  });
+  assert.match(
+    formatFirestoreErrorMessage(new Error(offlineJson)),
+    /Could not reach Cloud Firestore/
+  );
+
+  const permJson = JSON.stringify({
+    error: 'Missing or insufficient permissions.',
+    operationType: 'list',
+    path: 'customers',
+  });
+  assert.match(
+    formatFirestoreErrorMessage(new Error(permJson)),
+    /do not have permission/
+  );
+
+  assert.equal(
+    formatFirestoreErrorMessage(new Error('Custom network hiccup')),
+    'Custom network hiccup'
+  );
+});

@@ -1,6 +1,7 @@
 import type {
   AgencySnapshot,
   BankAccountType,
+  BankBalance,
   BillingDocument,
   DocumentLineItem,
   DocumentStatus,
@@ -1246,3 +1247,269 @@ export function validateBankBalanceInput(input: {
   return null;
 }
 
+export function getPreferredBankAccountTypeForMethod(
+  method: string
+): BankAccountType {
+  if (method === 'Telebirr') return 'mobile_money';
+  if (method === 'Cash') return 'cash';
+  return 'bank';
+}
+
+export function getMatchingBankAccountsForPaymentMethod(
+  method: string,
+  bankBalances: BankBalance[]
+): {
+  preferredType: BankAccountType;
+  matching: BankBalance[];
+  others: BankBalance[];
+  activeAll: BankBalance[];
+} {
+  const activeAll = (bankBalances || []).filter((b) => b.status !== 'inactive');
+  const preferredType = getPreferredBankAccountTypeForMethod(method);
+  const matching: BankBalance[] = [];
+  const others: BankBalance[] = [];
+
+  for (const acc of activeAll) {
+    if (acc.accountType === preferredType) {
+      matching.push(acc);
+    } else {
+      others.push(acc);
+    }
+  }
+
+  return { preferredType, matching, others, activeAll };
+}
+
+export function computeUpdatedBankBalance(
+  currentBalance: number,
+  deltaAmount: number
+): number {
+  const base = Number.isFinite(currentBalance) ? currentBalance : 0;
+  const delta = Number.isFinite(deltaAmount) ? deltaAmount : 0;
+  return Number(Math.max(0, base + delta).toFixed(2));
+}
+
+export function formatBankDepositLabel(account: BankBalance): string {
+  const details = account.accountNumber
+    ? `${account.bankName} (${account.accountNumber})`
+    : account.bankName;
+  return `${account.accountName} — ${details}`;
+}
+
+export const CREDITED_ACCOUNT_CASH_ON_HAND_VALUE = 'special:cash_on_hand';
+export const CREDITED_ACCOUNT_CASH_ON_HAND_LABEL = 'Cash on Hand (Undeposited)';
+export const CREDITED_ACCOUNT_EXTERNAL_VALUE = 'special:other_external';
+export const CREDITED_ACCOUNT_EXTERNAL_LABEL = 'Other / External Account';
+
+export function formatSavedCreditedAccountValue(bankBalanceId: number): string {
+  return `account:${bankBalanceId}`;
+}
+
+export function parseSavedCreditedAccountId(selectionValue: string): number | null {
+  const trimmed = (selectionValue || '').trim();
+  if (!trimmed.startsWith('account:')) return null;
+  const parsed = Number.parseInt(trimmed.slice('account:'.length), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+export function resolveCreditedAccountSelection(input: {
+  selectionValue: string;
+  bankBalances: BankBalance[];
+  method?: string;
+  bankName?: string;
+  bankAccount?: string;
+}): {
+  creditedAccountId: number | null;
+  creditedAccountLabel: string;
+  bankBalance: BankBalance | null;
+} {
+  const value = (input.selectionValue || '').trim();
+  const savedId = parseSavedCreditedAccountId(value);
+  if (savedId !== null) {
+    const found =
+      (input.bankBalances || []).find((b) => Number(b.id) === savedId) || null;
+    if (found) {
+      return {
+        creditedAccountId: found.id,
+        creditedAccountLabel: formatBankDepositLabel(found).slice(0, 200),
+        bankBalance: found,
+      };
+    }
+    return {
+      creditedAccountId: savedId,
+      creditedAccountLabel: `Account #${savedId}`,
+      bankBalance: null,
+    };
+  }
+
+  if (value === CREDITED_ACCOUNT_CASH_ON_HAND_VALUE) {
+    return {
+      creditedAccountId: null,
+      creditedAccountLabel: CREDITED_ACCOUNT_CASH_ON_HAND_LABEL,
+      bankBalance: null,
+    };
+  }
+
+  if (value === CREDITED_ACCOUNT_EXTERNAL_VALUE) {
+    const bName = (input.bankName || '').trim();
+    const bAcct = (input.bankAccount || '').trim();
+    if (input.method === 'Bank Transfer' && (bName || bAcct)) {
+      const desc =
+        bName && bAcct
+          ? `${bName} (${bAcct})`
+          : bName || bAcct;
+      return {
+        creditedAccountId: null,
+        creditedAccountLabel: `External Bank — ${desc}`.slice(0, 200),
+        bankBalance: null,
+      };
+    }
+    return {
+      creditedAccountId: null,
+      creditedAccountLabel: CREDITED_ACCOUNT_EXTERNAL_LABEL,
+      bankBalance: null,
+    };
+  }
+
+  return {
+    creditedAccountId: null,
+    creditedAccountLabel: '',
+    bankBalance: null,
+  };
+}
+
+export function getDefaultCreditedAccountValueForMethod(
+  method: string,
+  bankBalances: BankBalance[]
+): string {
+  const matchInfo = getMatchingBankAccountsForPaymentMethod(
+    method,
+    bankBalances
+  );
+  if (matchInfo.matching.length > 0) {
+    return formatSavedCreditedAccountValue(matchInfo.matching[0].id);
+  }
+  if (method === 'Cash') {
+    return CREDITED_ACCOUNT_CASH_ON_HAND_VALUE;
+  }
+  return '';
+}
+
+export function inferCreditedAccountValueFromPayment(
+  payment: Pick<
+    Payment,
+    'creditedAccountId' | 'creditedAccountLabel' | 'method' | 'paidAmount'
+  >,
+  bankBalances: BankBalance[]
+): string {
+  if (
+    payment.creditedAccountId !== undefined &&
+    payment.creditedAccountId !== null &&
+    Number(payment.creditedAccountId) > 0
+  ) {
+    return formatSavedCreditedAccountValue(Number(payment.creditedAccountId));
+  }
+
+  const label = (payment.creditedAccountLabel || '').trim();
+  if (label === CREDITED_ACCOUNT_CASH_ON_HAND_LABEL) {
+    return CREDITED_ACCOUNT_CASH_ON_HAND_VALUE;
+  }
+  if (label) {
+    const matchedByLabel = (bankBalances || []).find(
+      (b) => formatBankDepositLabel(b) === label
+    );
+    if (matchedByLabel) {
+      return formatSavedCreditedAccountValue(matchedByLabel.id);
+    }
+    return CREDITED_ACCOUNT_EXTERNAL_VALUE;
+  }
+
+  const parsed = parsePaymentMethod(payment.method);
+  if (parsed.method === 'Bank Transfer' && (parsed.bankName || parsed.bankAccount)) {
+    const matchByBank = (bankBalances || []).find(
+      (b) =>
+        b.accountType === 'bank' &&
+        ((parsed.bankAccount &&
+          b.accountNumber.trim().toLowerCase() ===
+            parsed.bankAccount.trim().toLowerCase()) ||
+          (parsed.bankName &&
+            b.bankName.trim().toLowerCase() ===
+              parsed.bankName.trim().toLowerCase()))
+    );
+    if (matchByBank) {
+      return formatSavedCreditedAccountValue(matchByBank.id);
+    }
+  }
+
+  return '';
+}
+
+export function validateCreditedAccountSelection(
+  paidAmount: number,
+  selectionValue: string
+): string | null {
+  if (Number.isFinite(paidAmount) && paidAmount > 0 && !selectionValue.trim()) {
+    return 'Please choose which account was credited from the list.';
+  }
+  return null;
+}
+
+export function computeBankBalanceDeltaForPayment(input: {
+  isEditing: boolean;
+  applyBalanceUpdate: boolean;
+  previousPaidAmount: number;
+  nextPaidAmount: number;
+  previousAccountId: number | null;
+  nextAccountId: number | null;
+}): number {
+  if (!input.applyBalanceUpdate || !input.nextAccountId) {
+    return 0;
+  }
+  const nextPaid = Math.max(0, Number(input.nextPaidAmount) || 0);
+  const prevPaid = Math.max(0, Number(input.previousPaidAmount) || 0);
+  if (!input.isEditing) {
+    return Number(nextPaid.toFixed(2));
+  }
+  if (input.previousAccountId === input.nextAccountId) {
+    return Number((nextPaid - prevPaid).toFixed(2));
+  }
+  return Number(nextPaid.toFixed(2));
+}
+
+export function formatFirestoreErrorMessage(
+  error: unknown,
+  fallback: string = 'Unable to connect to the database. Please try again.'
+): string {
+  const raw =
+    error instanceof Error ? error.message.trim() : String(error ?? '').trim();
+  if (!raw) return fallback;
+
+  let extracted = raw;
+  if (raw.startsWith('{') && raw.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: unknown };
+      if (typeof parsed.error === 'string' && parsed.error.trim()) {
+        extracted = parsed.error.trim();
+      }
+    } catch {
+      // Keep original string if not valid JSON
+    }
+  }
+
+  const lower = extracted.toLowerCase();
+  if (
+    lower.includes('the client is offline') ||
+    lower.includes('client is offline') ||
+    lower.includes('could not reach cloud firestore') ||
+    lower.includes('unavailable')
+  ) {
+    return 'Could not reach Cloud Firestore right now. Check your internet connection or VPN/proxy and click Retry.';
+  }
+  if (
+    lower.includes('missing or insufficient permissions') ||
+    lower.includes('permission-denied')
+  ) {
+    return 'You do not have permission to access this workspace data. Ask the Master User to check your Team Users role.';
+  }
+  return extracted || fallback;
+}

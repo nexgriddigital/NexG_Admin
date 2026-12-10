@@ -27,12 +27,24 @@ import type {
 import {
   buildDocumentShareUrl,
   calculateDocumentTotals,
+  computeUpdatedBankBalance,
+  CREDITED_ACCOUNT_CASH_ON_HAND_LABEL,
+  CREDITED_ACCOUNT_CASH_ON_HAND_VALUE,
+  CREDITED_ACCOUNT_EXTERNAL_LABEL,
+  CREDITED_ACCOUNT_EXTERNAL_VALUE,
+  formatBankDepositLabel,
   formatMoney,
   formatPaymentMethod,
+  formatSavedCreditedAccountValue,
   generateNextDocumentNumber,
   getCustomerProjects,
+  getDefaultCreditedAccountValueForMethod,
   getDocumentWatermarkLabel,
+  getMatchingBankAccountsForPaymentMethod,
+  parseSavedCreditedAccountId,
   PAYMENT_METHOD_CHOICES,
+  resolveCreditedAccountSelection,
+  validateCreditedAccountSelection,
   validateDocumentInput,
 } from '../utils/nexgridLogic';
 import {
@@ -139,6 +151,8 @@ export function InvoicesQuotesView({
     bankAccount: '',
     reference: '',
     syncToLedger: true,
+    creditedAccountValue: '',
+    creditBankBalance: true,
   });
   const [recordingPay, setRecordingPay] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
@@ -239,6 +253,28 @@ export function InvoicesQuotesView({
   const customerProjects = useMemo(
     () => getCustomerProjects(Number(form.customerId), snapshot.projects),
     [form.customerId, snapshot.projects]
+  );
+
+  const paymentBankingMatch = useMemo(
+    () =>
+      getMatchingBankAccountsForPaymentMethod(
+        paymentForm.method,
+        snapshot.bankBalances || []
+      ),
+    [paymentForm.method, snapshot.bankBalances]
+  );
+
+  const selectedCreditedAccountId = useMemo(
+    () => parseSavedCreditedAccountId(paymentForm.creditedAccountValue),
+    [paymentForm.creditedAccountValue]
+  );
+
+  const selectedDepositBank = useMemo(
+    () =>
+      (snapshot.bankBalances || []).find(
+        (b) => b.id === selectedCreditedAccountId
+      ) || null,
+    [snapshot.bankBalances, selectedCreditedAccountId]
   );
 
   function openCreateModal(docType: DocumentType) {
@@ -406,6 +442,11 @@ export function InvoicesQuotesView({
 
   function openPaymentModal(doc: BillingDocument) {
     const remaining = Math.max(0, doc.totalAmount - doc.paidAmount);
+    const defaultCredited = getDefaultCreditedAccountValueForMethod(
+      'Cash',
+      snapshot.bankBalances || []
+    );
+    const hasSavedDefault = parseSavedCreditedAccountId(defaultCredited) !== null;
     setPaymentTarget(doc);
     setPaymentForm({
       paymentAmount: remaining > 0 ? String(remaining) : '',
@@ -415,8 +456,59 @@ export function InvoicesQuotesView({
       bankAccount: '',
       reference: '',
       syncToLedger: true,
+      creditedAccountValue: defaultCredited,
+      creditBankBalance: hasSavedDefault,
     });
     setPaymentError(null);
+  }
+
+  function handlePaymentMethodChange(nextMethod: string) {
+    const nextCreditedValue = getDefaultCreditedAccountValueForMethod(
+      nextMethod,
+      snapshot.bankBalances || []
+    );
+    const resolved = resolveCreditedAccountSelection({
+      selectionValue: nextCreditedValue,
+      bankBalances: snapshot.bankBalances || [],
+    });
+    setPaymentForm((prev) => ({
+      ...prev,
+      method: nextMethod,
+      bankName:
+        nextMethod === 'Bank Transfer'
+          ? resolved.bankBalance
+            ? resolved.bankBalance.bankName
+            : prev.bankName
+          : '',
+      bankAccount:
+        nextMethod === 'Bank Transfer'
+          ? resolved.bankBalance
+            ? resolved.bankBalance.accountNumber
+            : prev.bankAccount
+          : '',
+      creditedAccountValue: nextCreditedValue,
+      creditBankBalance: Boolean(resolved.bankBalance),
+    }));
+  }
+
+  function handleInvoiceCreditedAccountChange(nextValue: string) {
+    const resolved = resolveCreditedAccountSelection({
+      selectionValue: nextValue,
+      bankBalances: snapshot.bankBalances || [],
+    });
+    setPaymentForm((prev) => ({
+      ...prev,
+      creditedAccountValue: nextValue,
+      bankName:
+        prev.method === 'Bank Transfer' && resolved.bankBalance
+          ? resolved.bankBalance.bankName
+          : prev.bankName,
+      bankAccount:
+        prev.method === 'Bank Transfer' && resolved.bankBalance
+          ? resolved.bankBalance.accountNumber
+          : prev.bankAccount,
+      creditBankBalance: Boolean(resolved.bankBalance),
+    }));
   }
 
   async function handleConfirmPayment(e: React.FormEvent) {
@@ -430,6 +522,15 @@ export function InvoicesQuotesView({
       return;
     }
 
+    const creditedErr = validateCreditedAccountSelection(
+      amount,
+      paymentForm.creditedAccountValue
+    );
+    if (creditedErr) {
+      setPaymentError(creditedErr);
+      return;
+    }
+
     if (
       paymentForm.method === 'Bank Transfer' &&
       (!paymentForm.bankName.trim() || !paymentForm.bankAccount.trim())
@@ -437,6 +538,19 @@ export function InvoicesQuotesView({
       setPaymentError('Enter both the bank name and account number for a Bank Transfer.');
       return;
     }
+
+    const resolvedAccount = resolveCreditedAccountSelection({
+      selectionValue: paymentForm.creditedAccountValue,
+      bankBalances: snapshot.bankBalances || [],
+      method: paymentForm.method,
+      bankName: paymentForm.bankName,
+      bankAccount: paymentForm.bankAccount,
+    });
+
+    const creditBankBalanceId =
+      paymentForm.creditBankBalance && resolvedAccount.bankBalance
+        ? resolvedAccount.bankBalance.id
+        : null;
 
     setRecordingPay(true);
     try {
@@ -448,8 +562,11 @@ export function InvoicesQuotesView({
           paymentForm.bankName,
           paymentForm.bankAccount
         ),
+        creditedAccountId: resolvedAccount.creditedAccountId,
+        creditedAccountLabel: resolvedAccount.creditedAccountLabel,
         reference: paymentForm.reference.trim(),
         syncToLedger: paymentForm.syncToLedger,
+        creditBankBalanceId,
       });
       onSnapshotChange(next);
       setPaymentTarget(null);
@@ -1688,14 +1805,7 @@ export function InvoicesQuotesView({
               <select
                 id="inv-pay-method"
                 value={paymentForm.method}
-                onChange={(e) =>
-                  setPaymentForm({
-                    ...paymentForm,
-                    method: e.target.value,
-                    bankName: e.target.value === 'Bank Transfer' ? paymentForm.bankName : '',
-                    bankAccount: e.target.value === 'Bank Transfer' ? paymentForm.bankAccount : '',
-                  })
-                }
+                onChange={(e) => handlePaymentMethodChange(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
               >
                 {PAYMENT_METHOD_CHOICES.map((choice) => (
@@ -1724,6 +1834,57 @@ export function InvoicesQuotesView({
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-900 focus:border-blue-700 focus:outline-none"
               />
             </div>
+          </div>
+
+          {/* Always-visible Credited Account Selector */}
+          <div>
+            <label
+              htmlFor="inv-pay-credited-account"
+              className="block text-sm font-medium text-slate-700 mb-1"
+            >
+              Account Credited *
+            </label>
+            <select
+              id="inv-pay-credited-account"
+              required
+              value={paymentForm.creditedAccountValue}
+              onChange={(e) => handleInvoiceCreditedAccountChange(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+            >
+              <option value="">-- Choose which account was credited --</option>
+              {paymentBankingMatch.matching.length > 0 && (
+                <optgroup label="Matching Payment Channel">
+                  {paymentBankingMatch.matching.map((acc) => (
+                    <option
+                      key={acc.id}
+                      value={formatSavedCreditedAccountValue(acc.id)}
+                    >
+                      {formatBankDepositLabel(acc)} · {formatMoney(acc.balance)}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {paymentBankingMatch.others.length > 0 && (
+                <optgroup label="All Other Saved Accounts">
+                  {paymentBankingMatch.others.map((acc) => (
+                    <option
+                      key={acc.id}
+                      value={formatSavedCreditedAccountValue(acc.id)}
+                    >
+                      {formatBankDepositLabel(acc)} · {formatMoney(acc.balance)}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              <optgroup label="Other Receipt Options">
+                <option value={CREDITED_ACCOUNT_CASH_ON_HAND_VALUE}>
+                  {CREDITED_ACCOUNT_CASH_ON_HAND_LABEL}
+                </option>
+                <option value={CREDITED_ACCOUNT_EXTERNAL_VALUE}>
+                  {CREDITED_ACCOUNT_EXTERNAL_LABEL}
+                </option>
+              </optgroup>
+            </select>
           </div>
 
           <AnimatePresence initial={false}>
@@ -1782,23 +1943,66 @@ export function InvoicesQuotesView({
             )}
           </AnimatePresence>
 
-          <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={paymentForm.syncToLedger}
-              onChange={(e) =>
-                setPaymentForm({
-                  ...paymentForm,
-                  syncToLedger: e.target.checked,
-                })
-              }
-              className="mt-0.5 rounded border-slate-300 text-blue-700 focus:ring-blue-700"
-            />
-            <span>
-              Also record this invoice payment in the{' '}
-              <strong>Customer Payment Ledger</strong> (updates Overview P&amp;L)
-            </span>
-          </label>
+          <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+            <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={paymentForm.syncToLedger}
+                onChange={(e) =>
+                  setPaymentForm({
+                    ...paymentForm,
+                    syncToLedger: e.target.checked,
+                  })
+                }
+                className="mt-0.5 rounded border-slate-300 text-blue-700 focus:ring-blue-700"
+              />
+              <span>
+                Also record this invoice payment in the{' '}
+                <strong>Customer Payment Ledger</strong> (updates Overview P&amp;L)
+              </span>
+            </label>
+
+            {selectedDepositBank && (
+              <div className="pt-2.5 border-t border-slate-200/80 space-y-1.5">
+                <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={paymentForm.creditBankBalance}
+                    onChange={(e) =>
+                      setPaymentForm({
+                        ...paymentForm,
+                        creditBankBalance: e.target.checked,
+                      })
+                    }
+                    className="mt-0.5 rounded border-slate-300 text-emerald-700 focus:ring-emerald-700"
+                  />
+                  <span>
+                    Also add{' '}
+                    {Number(paymentForm.paymentAmount) > 0
+                      ? formatMoney(Number(paymentForm.paymentAmount))
+                      : 'payment amount'}{' '}
+                    to <strong>{selectedDepositBank.accountName}</strong> balance
+                  </span>
+                </label>
+
+                {paymentForm.creditBankBalance &&
+                  Number(paymentForm.paymentAmount) > 0 && (
+                    <p className="pl-6 text-[11px] font-mono text-emerald-800 tabular-nums">
+                      {selectedDepositBank.accountName}:{' '}
+                      {formatMoney(selectedDepositBank.balance)} &rarr;{' '}
+                      <strong>
+                        {formatMoney(
+                          computeUpdatedBankBalance(
+                            selectedDepositBank.balance,
+                            Number(paymentForm.paymentAmount)
+                          )
+                        )}
+                      </strong>
+                    </p>
+                  )}
+              </div>
+            )}
+          </div>
 
           {paymentError && (
             <div

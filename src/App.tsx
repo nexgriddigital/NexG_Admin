@@ -53,7 +53,11 @@ import { ReportsView } from './components/ReportsView';
 import { UsersView } from './components/UsersView';
 import { PublicDocumentView } from './components/PublicDocumentView';
 import { PhoenixLoader } from './components/PhoenixLoader';
-import { buildDocumentShareUrl, formatMoney } from './utils/nexgridLogic';
+import {
+  buildDocumentShareUrl,
+  formatFirestoreErrorMessage,
+  formatMoney,
+} from './utils/nexgridLogic';
 
 interface NavItem {
   id: AdminTab;
@@ -83,6 +87,7 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
   const [snapshot, setSnapshot] = useState<AgencySnapshot | null>(null);
   const [loadingSnapshot, setLoadingSnapshot] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -95,14 +100,16 @@ export default function App() {
     return new URLSearchParams(window.location.search).get('doc')?.trim() || '';
   });
 
-  async function loadAgencyData() {
+  async function bootstrapAndLoadWorkspace(user: AppUser): Promise<void> {
     setLoadingSnapshot(true);
+    setWorkspaceError(null);
     try {
+      await ensureInitialAgencyDataSeeded(user.role);
       const data = await fetchSnapshot();
       setSnapshot(data);
     } catch (err) {
-      setAuthError(
-        err instanceof Error ? err.message : 'Failed to load agency records.'
+      setWorkspaceError(
+        formatFirestoreErrorMessage(err, 'Failed to load agency records.')
       );
     } finally {
       setLoadingSnapshot(false);
@@ -119,6 +126,7 @@ export default function App() {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (!active) return;
       setAuthError(null);
+      setWorkspaceError(null);
 
       if (!firebaseUser) {
         setCurrentUser(null);
@@ -161,16 +169,16 @@ export default function App() {
         setUnverifiedEmail(null);
         setCurrentUser(result.user);
         setAuthInitializing(false);
-        await ensureInitialAgencyDataSeeded(result.user.role);
         if (active) {
-          await loadAgencyData();
+          await bootstrapAndLoadWorkspace(result.user);
         }
       } catch (err) {
         if (!active) return;
         setAuthError(
-          err instanceof Error
-            ? err.message
-            : 'Unable to verify your Nexgrid Admin session.'
+          formatFirestoreErrorMessage(
+            err,
+            'Unable to verify your Nexgrid Admin session.'
+          )
         );
         setAuthInitializing(false);
       }
@@ -221,13 +229,13 @@ export default function App() {
     setSessionNotice(null);
     setUnverifiedEmail(null);
     setCurrentUser(result.user);
-    await ensureInitialAgencyDataSeeded(result.user.role);
-    await loadAgencyData();
+    await bootstrapAndLoadWorkspace(result.user);
   }
 
   async function handleSignOut() {
     await logoutSession();
     setSessionNotice(null);
+    setWorkspaceError(null);
     setUnverifiedEmail(null);
     setCurrentUser(null);
     setSnapshot(null);
@@ -589,7 +597,31 @@ export default function App() {
         </header>
 
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1440px] w-full mx-auto">
-          {loadingSnapshot || !snapshot ? (
+          {workspaceError && !snapshot ? (
+            <div className="max-w-lg mx-auto mt-10 rounded-xl border border-red-200 bg-white p-6 text-center shadow-sm">
+              <h2 className="text-base font-semibold text-slate-900">
+                Database Connection Issue
+              </h2>
+              <p className="mt-2 text-sm text-red-700">{workspaceError}</p>
+              <div className="mt-5 flex items-center justify-center gap-3">
+                <button
+                  type="button"
+                  disabled={loadingSnapshot}
+                  onClick={() => void bootstrapAndLoadWorkspace(currentUser)}
+                  className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+                >
+                  {loadingSnapshot ? 'Retrying...' : 'Retry Connection'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Sign Out
+                </button>
+              </div>
+            </div>
+          ) : loadingSnapshot || !snapshot ? (
             <div className="space-y-6">
               <PhoenixLoader
                 fullScreen={false}

@@ -72,6 +72,14 @@ service cloud.firestore {
       );
     }
 
+    function isOptionalCreditedAccountId(data) {
+      return !('creditedAccountId' in data) || data.creditedAccountId == null || isPositiveInt(data.creditedAccountId);
+    }
+
+    function isOptionalCreditedAccountLabel(data) {
+      return !('creditedAccountLabel' in data) || (data.creditedAccountLabel is string && data.creditedAccountLabel.size() <= 200);
+    }
+
     // Entity Validation Blueprints (Pillar 2)
     function isValidTeamUser(data) {
       return data.keys().hasAll(['id', 'name', 'email', 'role', 'title', 'isActive', 'createdAt', 'updatedAt'])
@@ -119,7 +127,7 @@ service cloud.firestore {
 
     function isValidPayment(data) {
       return data.keys().hasAll(['id', 'customerId', 'projectTitle', 'contractAmount', 'paidAmount', 'dueDate', 'paidDate', 'method', 'reference', 'notes', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'customerId', 'projectId', 'projectTitle', 'contractAmount', 'paidAmount', 'dueDate', 'paidDate', 'method', 'reference', 'notes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'customerId', 'projectId', 'projectTitle', 'contractAmount', 'paidAmount', 'dueDate', 'paidDate', 'method', 'creditedAccountId', 'creditedAccountLabel', 'reference', 'notes', 'createdAt', 'updatedAt'])
         && isPositiveInt(data.id)
         && isPositiveInt(data.customerId)
         && isOptionalProjectId(data)
@@ -129,6 +137,8 @@ service cloud.firestore {
         && data.dueDate is string && data.dueDate.size() <= 20
         && data.paidDate is string && data.paidDate.size() <= 20
         && data.method is string && data.method.size() <= 180
+        && isOptionalCreditedAccountId(data)
+        && isOptionalCreditedAccountLabel(data)
         && data.reference is string && data.reference.size() <= 120
         && data.notes is string && data.notes.size() <= 2000
         && data.createdAt is timestamp
@@ -406,7 +416,7 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['customerId', 'projectId', 'projectTitle', 'contractAmount', 'paidAmount', 'dueDate', 'paidDate', 'method', 'reference', 'notes', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['customerId', 'projectId', 'projectTitle', 'contractAmount', 'paidAmount', 'dueDate', 'paidDate', 'method', 'creditedAccountId', 'creditedAccountLabel', 'reference', 'notes', 'updatedAt'])
         && isTeamMember()
         && exists(/databases/$(database)/documents/customers/$(string(incoming().customerId)))
         && hasValidProjectRefIfSet(incoming());

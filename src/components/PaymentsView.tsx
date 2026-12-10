@@ -16,11 +16,25 @@ import {
 } from '../api/client';
 import {
   calculatePaymentSummary,
+  computeBankBalanceDeltaForPayment,
+  computeUpdatedBankBalance,
+  CREDITED_ACCOUNT_CASH_ON_HAND_LABEL,
+  CREDITED_ACCOUNT_CASH_ON_HAND_VALUE,
+  CREDITED_ACCOUNT_EXTERNAL_LABEL,
+  CREDITED_ACCOUNT_EXTERNAL_VALUE,
+  formatBankDepositLabel,
   formatMoney,
   formatPaymentMethod,
+  formatSavedCreditedAccountValue,
   getCustomerProjects,
+  getDefaultCreditedAccountValueForMethod,
+  getMatchingBankAccountsForPaymentMethod,
+  inferCreditedAccountValueFromPayment,
   parsePaymentMethod,
+  parseSavedCreditedAccountId,
   PAYMENT_METHOD_CHOICES,
+  resolveCreditedAccountSelection,
+  validateCreditedAccountSelection,
   validatePaymentInput,
 } from '../utils/nexgridLogic';
 import { Modal } from './Modal';
@@ -59,6 +73,8 @@ export function PaymentsView({
     bankAccount: '',
     reference: '',
     notes: '',
+    creditedAccountValue: '',
+    creditBankBalance: true,
   });
 
   const projectMap = useMemo(() => {
@@ -74,6 +90,28 @@ export function PaymentsView({
     [form.customerId, snapshot.projects]
   );
 
+  const bankingMatch = useMemo(
+    () =>
+      getMatchingBankAccountsForPaymentMethod(
+        form.method,
+        snapshot.bankBalances || []
+      ),
+    [form.method, snapshot.bankBalances]
+  );
+
+  const selectedCreditedAccountId = useMemo(
+    () => parseSavedCreditedAccountId(form.creditedAccountValue),
+    [form.creditedAccountValue]
+  );
+
+  const selectedDepositBank = useMemo(
+    () =>
+      (snapshot.bankBalances || []).find(
+        (b) => b.id === selectedCreditedAccountId
+      ) || null,
+    [snapshot.bankBalances, selectedCreditedAccountId]
+  );
+
   const summary = useMemo(
     () => calculatePaymentSummary(snapshot.payments),
     [snapshot.payments]
@@ -87,6 +125,7 @@ export function PaymentsView({
       return (
         p.projectTitle.toLowerCase().includes(q) ||
         (p.customerName || '').toLowerCase().includes(q) ||
+        (p.creditedAccountLabel || '').toLowerCase().includes(q) ||
         p.reference.toLowerCase().includes(q)
       );
     });
@@ -95,6 +134,11 @@ export function PaymentsView({
   function openAddModal() {
     const defaultCustomerId = snapshot.customers[0]?.id ?? 0;
     const firstProj = getCustomerProjects(defaultCustomerId, snapshot.projects)[0];
+    const defaultCredited = getDefaultCreditedAccountValueForMethod(
+      'Cash',
+      snapshot.bankBalances || []
+    );
+    const hasSavedDefault = parseSavedCreditedAccountId(defaultCredited) !== null;
     setEditingPayment(null);
     setForm({
       customerId: defaultCustomerId,
@@ -109,6 +153,8 @@ export function PaymentsView({
       bankAccount: '',
       reference: '',
       notes: '',
+      creditedAccountValue: defaultCredited,
+      creditBankBalance: hasSavedDefault,
     });
     setFormError(null);
     setModalOpen(true);
@@ -116,6 +162,10 @@ export function PaymentsView({
 
   function openEditModal(p: Payment) {
     const parsedMethod = parsePaymentMethod(p.method);
+    const inferredAccount = inferCreditedAccountValueFromPayment(
+      p,
+      snapshot.bankBalances || []
+    );
     setEditingPayment(p);
     setForm({
       customerId: p.customerId,
@@ -130,13 +180,79 @@ export function PaymentsView({
       bankAccount: parsedMethod.bankAccount,
       reference: p.reference || '',
       notes: p.notes || '',
+      creditedAccountValue: inferredAccount,
+      creditBankBalance: false,
     });
     setFormError(null);
     setModalOpen(true);
   }
 
+  function handleMethodChange(nextMethod: string) {
+    const nextCreditedValue = getDefaultCreditedAccountValueForMethod(
+      nextMethod,
+      snapshot.bankBalances || []
+    );
+    const resolved = resolveCreditedAccountSelection({
+      selectionValue: nextCreditedValue,
+      bankBalances: snapshot.bankBalances || [],
+    });
+    setForm((prev) => ({
+      ...prev,
+      method: nextMethod,
+      bankName:
+        nextMethod === 'Bank Transfer'
+          ? resolved.bankBalance
+            ? resolved.bankBalance.bankName
+            : prev.bankName
+          : '',
+      bankAccount:
+        nextMethod === 'Bank Transfer'
+          ? resolved.bankBalance
+            ? resolved.bankBalance.accountNumber
+            : prev.bankAccount
+          : '',
+      creditedAccountValue: nextCreditedValue,
+      creditBankBalance: !editingPayment && Boolean(resolved.bankBalance),
+    }));
+  }
+
+  function handleCreditedAccountChange(nextValue: string) {
+    const resolved = resolveCreditedAccountSelection({
+      selectionValue: nextValue,
+      bankBalances: snapshot.bankBalances || [],
+    });
+    setForm((prev) => ({
+      ...prev,
+      creditedAccountValue: nextValue,
+      bankName:
+        prev.method === 'Bank Transfer' && resolved.bankBalance
+          ? resolved.bankBalance.bankName
+          : prev.bankName,
+      bankAccount:
+        prev.method === 'Bank Transfer' && resolved.bankBalance
+          ? resolved.bankBalance.accountNumber
+          : prev.bankAccount,
+      creditBankBalance: resolved.bankBalance
+        ? editingPayment
+          ? prev.creditBankBalance
+          : true
+        : false,
+    }));
+  }
+
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
+    const paidAmt = Number(form.paidAmount || 0);
+
+    const creditedErr = validateCreditedAccountSelection(
+      paidAmt,
+      form.creditedAccountValue
+    );
+    if (creditedErr) {
+      setFormError(creditedErr);
+      return;
+    }
+
     if (
       form.method === 'Bank Transfer' &&
       (!form.bankName.trim() || !form.bankAccount.trim())
@@ -147,31 +263,63 @@ export function PaymentsView({
       return;
     }
 
-    const payload = {
+    const resolvedAccount = resolveCreditedAccountSelection({
+      selectionValue: form.creditedAccountValue,
+      bankBalances: snapshot.bankBalances || [],
+      method: form.method,
+      bankName: form.bankName,
+      bankAccount: form.bankAccount,
+    });
+
+    const basePayload = {
       customerId: Number(form.customerId),
       projectId: form.projectId,
       projectTitle: form.projectTitle,
       contractAmount: Number(form.contractAmount),
-      paidAmount: Number(form.paidAmount || 0),
+      paidAmount: paidAmt,
       dueDate: form.dueDate,
       paidDate: form.paidDate,
       method: formatPaymentMethod(form.method, form.bankName, form.bankAccount),
+      creditedAccountId: resolvedAccount.creditedAccountId,
+      creditedAccountLabel: resolvedAccount.creditedAccountLabel,
       reference: form.reference,
       notes: form.notes,
     };
 
-    const err = validatePaymentInput(payload);
+    const err = validatePaymentInput(basePayload);
     if (err) {
       setFormError(err);
       return;
     }
 
+    const balanceDelta = computeBankBalanceDeltaForPayment({
+      isEditing: Boolean(editingPayment),
+      applyBalanceUpdate: form.creditBankBalance,
+      previousPaidAmount: editingPayment?.paidAmount ?? 0,
+      nextPaidAmount: basePayload.paidAmount,
+      previousAccountId: editingPayment?.creditedAccountId ?? null,
+      nextAccountId: resolvedAccount.bankBalance?.id ?? null,
+    });
+
     setSaving(true);
     setFormError(null);
     try {
       const next = editingPayment
-        ? await updatePayment(editingPayment.id, payload)
-        : await createPayment(payload);
+        ? await updatePayment(editingPayment.id, {
+            ...basePayload,
+            creditBankBalanceId:
+              Math.abs(balanceDelta) >= 0.01 && resolvedAccount.bankBalance
+                ? resolvedAccount.bankBalance.id
+                : null,
+            bankBalanceDelta: balanceDelta,
+          })
+        : await createPayment({
+            ...basePayload,
+            creditBankBalanceId:
+              balanceDelta > 0 && resolvedAccount.bankBalance
+                ? resolvedAccount.bankBalance.id
+                : null,
+          });
       onSnapshotChange(next);
       setModalOpen(false);
     } catch (error) {
@@ -233,7 +381,7 @@ export function PaymentsView({
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search customer, project, reference..."
+              placeholder="Search customer, project, account, ref..."
               aria-label="Search payments"
               className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
             />
@@ -297,6 +445,7 @@ export function PaymentsView({
                   <th className="px-4 py-3 text-right">Paid</th>
                   <th className="px-4 py-3 text-right">Balance</th>
                   <th className="px-4 py-3">Method & Ref</th>
+                  <th className="px-4 py-3">Credited Account</th>
                   <th className="px-4 py-3">Due Date</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-5 py-3 text-right">Actions</th>
@@ -313,6 +462,10 @@ export function PaymentsView({
                         : p.status === 'partial'
                           ? 'text-amber-700 font-semibold'
                           : 'text-slate-600 font-medium';
+                  const creditedParts = (p.creditedAccountLabel || '')
+                    .split(' — ')
+                    .map((part) => part.trim())
+                    .filter(Boolean);
 
                   return (
                     <tr
@@ -353,6 +506,24 @@ export function PaymentsView({
                         <div className="font-mono text-slate-400">
                           {p.reference || 'No ref'}
                         </div>
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-slate-700">
+                        {creditedParts.length > 0 ? (
+                          <>
+                            <div className="font-medium text-slate-800">
+                              {creditedParts[0]}
+                            </div>
+                            {creditedParts[1] && (
+                              <div className="text-slate-500">
+                                {creditedParts.slice(1).join(' — ')}
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <span className="text-slate-400">
+                            {p.paidAmount > 0 ? 'Not specified' : 'Pending'}
+                          </span>
+                        )}
                       </td>
                       <td className="px-4 py-3.5 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
                         {p.dueDate || '—'}
@@ -606,14 +777,7 @@ export function PaymentsView({
               <select
                 id="pay-method"
                 value={form.method}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    method: e.target.value,
-                    bankName: e.target.value === 'Bank Transfer' ? form.bankName : '',
-                    bankAccount: e.target.value === 'Bank Transfer' ? form.bankAccount : '',
-                  })
-                }
+                onChange={(e) => handleMethodChange(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
               >
                 {PAYMENT_METHOD_CHOICES.map((choice) => (
@@ -642,6 +806,77 @@ export function PaymentsView({
             </div>
           </div>
 
+          {/* Always-visible Credited Account Selector */}
+          <div>
+            <label
+              htmlFor="pay-credited-account"
+              className="block text-sm font-medium text-slate-700 mb-1"
+            >
+              Account Credited{' '}
+              {Number(form.paidAmount) > 0 ? '*' : '(Optional until paid)'}
+            </label>
+            <select
+              id="pay-credited-account"
+              required={Number(form.paidAmount) > 0}
+              value={form.creditedAccountValue}
+              onChange={(e) => handleCreditedAccountChange(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+            >
+              <option value="">
+                {Number(form.paidAmount) > 0
+                  ? '-- Choose which account was credited --'
+                  : 'Not credited yet (ETB 0.00 paid)'}
+              </option>
+              {bankingMatch.matching.length > 0 && (
+                <optgroup label="Matching Payment Channel">
+                  {bankingMatch.matching.map((acc) => (
+                    <option
+                      key={acc.id}
+                      value={formatSavedCreditedAccountValue(acc.id)}
+                    >
+                      {formatBankDepositLabel(acc)} · {formatMoney(acc.balance)}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {bankingMatch.others.length > 0 && (
+                <optgroup label="All Other Saved Accounts">
+                  {bankingMatch.others.map((acc) => (
+                    <option
+                      key={acc.id}
+                      value={formatSavedCreditedAccountValue(acc.id)}
+                    >
+                      {formatBankDepositLabel(acc)} · {formatMoney(acc.balance)}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {editingPayment?.creditedAccountId &&
+                !bankingMatch.activeAll.some(
+                  (acc) => acc.id === editingPayment.creditedAccountId
+                ) && (
+                  <optgroup label="Previously Recorded Account">
+                    <option
+                      value={formatSavedCreditedAccountValue(
+                        editingPayment.creditedAccountId
+                      )}
+                    >
+                      {editingPayment.creditedAccountLabel ||
+                        `Account #${editingPayment.creditedAccountId}`}
+                    </option>
+                  </optgroup>
+                )}
+              <optgroup label="Other Receipt Options">
+                <option value={CREDITED_ACCOUNT_CASH_ON_HAND_VALUE}>
+                  {CREDITED_ACCOUNT_CASH_ON_HAND_LABEL}
+                </option>
+                <option value={CREDITED_ACCOUNT_EXTERNAL_VALUE}>
+                  {CREDITED_ACCOUNT_EXTERNAL_LABEL}
+                </option>
+              </optgroup>
+            </select>
+          </div>
+
           <AnimatePresence initial={false}>
             {form.method === 'Bank Transfer' && (
               <motion.div
@@ -650,127 +885,105 @@ export function PaymentsView({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
                 transition={{ duration: 0.16 }}
-                className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3"
+                className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-lg border border-slate-200 bg-slate-50/70 p-3"
               >
-                {(snapshot.bankBalances || []).some(
-                  (b) => b.accountType === 'bank' && b.status !== 'inactive'
-                ) && (
-                  <div>
-                    <label
-                      htmlFor="pay-saved-bank"
-                      className="block text-xs font-medium text-slate-700 mb-1"
-                    >
-                      Quick-fill from saved bank accounts
-                    </label>
-                    <select
-                      id="pay-saved-bank"
-                      defaultValue=""
-                      onChange={(e) => {
-                        const chosen = (snapshot.bankBalances || []).find(
-                          (b) => String(b.id) === e.target.value
-                        );
-                        if (!chosen) return;
-                        setForm((prev) => ({
-                          ...prev,
-                          bankName: chosen.bankName,
-                          bankAccount: chosen.accountNumber,
-                        }));
-                      }}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:border-blue-700 focus:outline-none"
-                    >
-                      <option value="">
-                        -- Choose a saved agency bank account --
-                      </option>
-                      {(snapshot.bankBalances || [])
-                        .filter(
-                          (b) =>
-                            b.accountType === 'bank' && b.status !== 'inactive'
-                        )
-                        .map((b) => (
-                          <option key={b.id} value={b.id}>
-                            {b.accountName} — {b.bankName} (
-                            {b.accountNumber || 'No #'})
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-                )}
+                <div>
+                  <label
+                    htmlFor="pay-bank-name"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    Bank Name *
+                  </label>
+                  <input
+                    id="pay-bank-name"
+                    type="text"
+                    required
+                    value={form.bankName}
+                    onChange={(e) =>
+                      setForm({ ...form, bankName: e.target.value })
+                    }
+                    placeholder="e.g. Commercial Bank of Ethiopia"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+                  />
+                </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label
-                      htmlFor="pay-bank-name"
-                      className="block text-xs font-medium text-slate-700 mb-1"
-                    >
-                      Bank Name *
-                    </label>
-                    <input
-                      id="pay-bank-name"
-                      type="text"
-                      required
-                      value={form.bankName}
-                      onChange={(e) =>
-                        setForm({ ...form, bankName: e.target.value })
-                      }
-                      placeholder="e.g. Commercial Bank of Ethiopia"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="pay-bank-account"
-                      className="block text-xs font-medium text-slate-700 mb-1"
-                    >
-                      Account Number *
-                    </label>
-                    <input
-                      id="pay-bank-account"
-                      type="text"
-                      required
-                      value={form.bankAccount}
-                      onChange={(e) =>
-                        setForm({ ...form, bankAccount: e.target.value })
-                      }
-                      placeholder="e.g. 1000123456789"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
-                    />
-                  </div>
+                <div>
+                  <label
+                    htmlFor="pay-bank-account"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    Account Number *
+                  </label>
+                  <input
+                    id="pay-bank-account"
+                    type="text"
+                    required
+                    value={form.bankAccount}
+                    onChange={(e) =>
+                      setForm({ ...form, bankAccount: e.target.value })
+                    }
+                    placeholder="e.g. 1000123456789"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+                  />
                 </div>
               </motion.div>
             )}
-
-            {form.method === 'Telebirr' &&
-              (snapshot.bankBalances || []).some(
-                (b) =>
-                  b.accountType === 'mobile_money' && b.status !== 'inactive'
-              ) && (
-                <motion.div
-                  key="pay-wallet-ref"
-                  initial={{ opacity: 0, y: -4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  transition={{ duration: 0.16 }}
-                  className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 text-xs text-emerald-900"
-                >
-                  <p className="font-semibold">Saved Digital Wallets</p>
-                  <div className="mt-1 space-y-0.5 text-emerald-800">
-                    {(snapshot.bankBalances || [])
-                      .filter(
-                        (b) =>
-                          b.accountType === 'mobile_money' &&
-                          b.status !== 'inactive'
-                      )
-                      .map((w) => (
-                        <div key={w.id} className="font-mono">
-                          {w.accountName}: {w.accountNumber || w.bankName}
-                          {w.swiftOrShortcode ? ` (${w.swiftOrShortcode})` : ''}
-                        </div>
-                      ))}
-                  </div>
-                </motion.div>
-              )}
           </AnimatePresence>
+
+          {selectedDepositBank &&
+            Number(form.paidAmount) > 0 &&
+            (() => {
+              const previewDelta = computeBankBalanceDeltaForPayment({
+                isEditing: Boolean(editingPayment),
+                applyBalanceUpdate: true,
+                previousPaidAmount: editingPayment?.paidAmount ?? 0,
+                nextPaidAmount: Number(form.paidAmount || 0),
+                previousAccountId: editingPayment?.creditedAccountId ?? null,
+                nextAccountId: selectedDepositBank.id,
+              });
+              if (Math.abs(previewDelta) < 0.01) return null;
+              return (
+                <div className="space-y-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3">
+                  <label className="flex items-start gap-2.5 text-xs text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.creditBankBalance}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          creditBankBalance: e.target.checked,
+                        })
+                      }
+                      className="mt-0.5 rounded border-slate-300 text-emerald-700 focus:ring-emerald-700"
+                    />
+                    <span>
+                      {editingPayment
+                        ? `Also adjust ${selectedDepositBank.accountName} balance by ${
+                            previewDelta >= 0 ? '+' : '−'
+                          }${formatMoney(Math.abs(previewDelta))}`
+                        : `Also add ${formatMoney(previewDelta)} to ${
+                            selectedDepositBank.accountName
+                          } balance`}
+                    </span>
+                  </label>
+
+                  {form.creditBankBalance && (
+                    <p className="pl-6 text-[11px] font-mono text-emerald-800 tabular-nums">
+                      {selectedDepositBank.accountName}:{' '}
+                      {formatMoney(selectedDepositBank.balance)} &rarr;{' '}
+                      <strong>
+                        {formatMoney(
+                          computeUpdatedBankBalance(
+                            selectedDepositBank.balance,
+                            previewDelta
+                          )
+                        )}
+                      </strong>
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
 
           <div>
             <label

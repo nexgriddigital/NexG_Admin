@@ -64,6 +64,8 @@ export interface Payment {
   dueDate: string;
   paidDate: string;
   method: string;
+  creditedAccountId?: number | null;
+  creditedAccountLabel?: string;
   reference: string;
   notes: string;
   status: PaymentStatus;

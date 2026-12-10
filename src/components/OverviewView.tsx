@@ -313,6 +313,12 @@ export function OverviewView({
                           </div>
                           <div className="text-xs text-slate-500">
                             {pay.customerName}
+                            {pay.creditedAccountLabel && (
+                              <span className="text-slate-400">
+                                {' '}
+                                · {pay.creditedAccountLabel.split(' — ')[0]}
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td className="px-4 py-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
