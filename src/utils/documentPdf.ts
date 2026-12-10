@@ -1,5 +1,9 @@
 import type { DocumentLineItem, DocumentStatus, DocumentType } from '../types';
-import { buildPdfFilename, formatMoney } from './nexgridLogic';
+import {
+  buildPdfFilename,
+  formatMoney,
+  getDocumentWatermarkLabel,
+} from './nexgridLogic';
 
 export interface PrintableDocumentPayload {
   docType: DocumentType;
@@ -74,18 +78,20 @@ export async function downloadDocumentPdf(
   const contentW = pageW - marginX * 2;
   const rightX = pageW - marginX;
 
-  const drawAcceptedWatermark = () => {
-    if (doc.status !== 'accepted') return;
+  const watermarkLabel = getDocumentWatermarkLabel(doc.status);
+
+  const drawStatusWatermark = () => {
+    if (!watermarkLabel) return;
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(54);
     pdf.setTextColor(224, 244, 234);
-    pdf.text('ACCEPTED', pageW / 2 + 8, 114, {
+    pdf.text(watermarkLabel, pageW / 2 + 8, 114, {
       align: 'center',
       angle: 26,
     });
   };
 
-  drawAcceptedWatermark();
+  drawStatusWatermark();
 
   let y = 18;
   const logoDataUrl = await loadImageDataUrl(
@@ -203,7 +209,7 @@ export async function downloadDocumentPdf(
   pdf.text(titleLines, rightX, projY, { align: 'right' });
   projY += titleLines.length * 4.5;
 
-  if (doc.status !== 'accepted') {
+  if (!watermarkLabel) {
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(8.5);
     pdf.setTextColor(
@@ -262,7 +268,7 @@ export async function downloadDocumentPdf(
     const rowH = Math.max(8, descLines.length * 4.2 + 4);
     if (y + rowH > pageH - 42) {
       pdf.addPage();
-      drawAcceptedWatermark();
+      drawStatusWatermark();
       y = drawTableHeader(18);
     }
 
@@ -290,7 +296,7 @@ export async function downloadDocumentPdf(
   y += 8;
   if (y > pageH - 48) {
     pdf.addPage();
-    drawAcceptedWatermark();
+    drawStatusWatermark();
     y = 20;
   }
 

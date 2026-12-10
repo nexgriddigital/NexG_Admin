@@ -3,7 +3,7 @@ import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { CheckCircle2, Download, Printer, XCircle } from 'lucide-react';
 import type { DocumentStatus, PublicBillingDocument } from '../types';
 import { fetchPublicDocument, respondToPublicQuote } from '../api/client';
-import { formatMoney } from '../utils/nexgridLogic';
+import { formatMoney, getDocumentWatermarkLabel } from '../utils/nexgridLogic';
 import { downloadDocumentPdf } from '../utils/documentPdf';
 import { PhoenixLoader } from './PhoenixLoader';
 
@@ -159,6 +159,7 @@ export function PublicDocumentView({ token }: PublicDocumentViewProps) {
     doc.baseStatus !== 'accepted' &&
     doc.baseStatus !== 'declined';
   const balanceDue = Math.max(0, doc.totalAmount - doc.paidAmount);
+  const watermarkLabel = getDocumentWatermarkLabel(doc.status);
 
   return (
     <MotionConfig reducedMotion="user">
@@ -170,13 +171,13 @@ export function PublicDocumentView({ token }: PublicDocumentViewProps) {
           transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
           className="printable-document relative overflow-hidden rounded-xl border border-slate-200 bg-white p-6 sm:p-8 space-y-6 print:!opacity-100 print:!transform-none"
         >
-          {doc.status === 'accepted' && (
+          {watermarkLabel && (
             <div
               aria-hidden="true"
               className="pointer-events-none select-none absolute inset-0 z-0 flex items-center justify-center overflow-hidden"
             >
               <div className="-rotate-[26deg] rounded-xl border-4 border-emerald-600/20 px-8 py-2.5 text-center text-4xl sm:text-5xl font-black tracking-[0.24em] text-emerald-600/15 uppercase">
-                ACCEPTED
+                {watermarkLabel}
               </div>
             </div>
           )}

@@ -930,3 +930,12 @@ export function getCustomerProjects(
 ): Project[] {
   return projects.filter((p) => p.customerId === customerId);
 }
+
+export function getDocumentWatermarkLabel(
+  status: DocumentStatus
+): 'ACCEPTED' | 'PAID' | null {
+  if (status === 'accepted') return 'ACCEPTED';
+  if (status === 'paid') return 'PAID';
+  return null;
+}
+

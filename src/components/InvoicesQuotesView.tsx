@@ -31,6 +31,7 @@ import {
   formatPaymentMethod,
   generateNextDocumentNumber,
   getCustomerProjects,
+  getDocumentWatermarkLabel,
   PAYMENT_METHOD_CHOICES,
   validateDocumentInput,
 } from '../utils/nexgridLogic';
@@ -1354,16 +1355,18 @@ export function InvoicesQuotesView({
         subtitle="Formatted client statement ready for print or PDF export"
         maxWidthClass="max-w-3xl"
       >
-        {previewDoc && (
+        {previewDoc && (() => {
+          const watermarkLabel = getDocumentWatermarkLabel(previewDoc.status);
+          return (
           <div className="space-y-5">
             <div className="printable-document relative overflow-hidden space-y-6 bg-white">
-              {previewDoc.status === 'accepted' && (
+              {watermarkLabel && (
                 <div
                   aria-hidden="true"
                   className="pointer-events-none select-none absolute inset-0 z-0 flex items-center justify-center overflow-hidden"
                 >
                   <div className="-rotate-[26deg] rounded-xl border-4 border-emerald-600/20 px-8 py-2.5 text-center text-4xl sm:text-5xl font-black tracking-[0.24em] text-emerald-600/15 uppercase">
-                    ACCEPTED
+                    {watermarkLabel}
                   </div>
                 </div>
               )}
@@ -1435,7 +1438,7 @@ export function InvoicesQuotesView({
                   <p className="mt-1 font-semibold text-slate-900">
                     {previewDoc.title}
                   </p>
-                  {previewDoc.status !== 'accepted' && (
+                  {!watermarkLabel && (
                     <p className={`mt-1 text-xs ${statusMeta(previewDoc.status).className}`}>
                       Status: {statusMeta(previewDoc.status).label}
                     </p>
@@ -1617,7 +1620,8 @@ export function InvoicesQuotesView({
               </div>
             </div>
           </div>
-        )}
+          );
+        })()}
       </Modal>
 
       {/* Record Invoice Payment Modal */}

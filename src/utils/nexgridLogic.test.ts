@@ -16,6 +16,7 @@ import {
   formatPaymentMethod,
   generateNextDocumentNumber,
   getCustomerProjects,
+  getDocumentWatermarkLabel,
   getDomainExpiryStatus,
   getProjectStatusLabel,
   getSmsSegmentInfo,
@@ -609,4 +610,15 @@ test('multi-project portfolio supports multiple explicit projects per customer p
   assert.equal(portfolio[2].isLegacyDerived, true);
   assert.equal(portfolio[2].name, 'Legacy Maintenance Retainer');
 });
+
+test('getDocumentWatermarkLabel returns ACCEPTED or PAID only for settled/accepted documents', () => {
+  assert.equal(getDocumentWatermarkLabel('accepted'), 'ACCEPTED');
+  assert.equal(getDocumentWatermarkLabel('paid'), 'PAID');
+  assert.equal(getDocumentWatermarkLabel('draft'), null);
+  assert.equal(getDocumentWatermarkLabel('sent'), null);
+  assert.equal(getDocumentWatermarkLabel('partial'), null);
+  assert.equal(getDocumentWatermarkLabel('overdue'), null);
+  assert.equal(getDocumentWatermarkLabel('declined'), null);
+});
+
 
