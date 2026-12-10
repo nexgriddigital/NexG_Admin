@@ -1,5 +1,6 @@
 import type {
   AgencySnapshot,
+  BankAccountType,
   BillingDocument,
   DocumentLineItem,
   DocumentStatus,
@@ -936,6 +937,137 @@ export function getDocumentWatermarkLabel(
 ): 'ACCEPTED' | 'PAID' | null {
   if (status === 'accepted') return 'ACCEPTED';
   if (status === 'paid') return 'PAID';
+  return null;
+}
+
+export function getBankAccountTypeLabel(type: BankAccountType): string {
+  switch (type) {
+    case 'bank':
+      return 'Bank Account';
+    case 'mobile_money':
+      return 'Mobile Money';
+    case 'cash':
+      return 'Cash on Hand';
+  }
+}
+
+export interface BankInstitutionPreset {
+  label: string;
+  bankName: string;
+  swiftOrShortcode: string;
+  defaultBranch: string;
+  accountType: BankAccountType;
+}
+
+export const ETHIOPIAN_BANK_PRESETS: BankInstitutionPreset[] = [
+  {
+    label: 'CBE',
+    bankName: 'Commercial Bank of Ethiopia',
+    swiftOrShortcode: 'CBETETAA',
+    defaultBranch: 'Main / Bole Branch',
+    accountType: 'bank',
+  },
+  {
+    label: 'Awash Bank',
+    bankName: 'Awash Bank',
+    swiftOrShortcode: 'AWINETAA',
+    defaultBranch: 'Addis Ababa Branch',
+    accountType: 'bank',
+  },
+  {
+    label: 'Abyssinia',
+    bankName: 'Bank of Abyssinia',
+    swiftOrShortcode: 'ABYSETAA',
+    defaultBranch: 'Addis Ababa Branch',
+    accountType: 'bank',
+  },
+  {
+    label: 'Dashen Bank',
+    bankName: 'Dashen Bank',
+    swiftOrShortcode: 'DASHETAA',
+    defaultBranch: 'Addis Ababa Branch',
+    accountType: 'bank',
+  },
+  {
+    label: 'Coop Bank',
+    bankName: 'Cooperative Bank of Oromia',
+    swiftOrShortcode: 'CBORETAA',
+    defaultBranch: 'Addis Ababa Branch',
+    accountType: 'bank',
+  },
+  {
+    label: 'Zemen Bank',
+    bankName: 'Zemen Bank',
+    swiftOrShortcode: 'ZEMEETAA',
+    defaultBranch: 'Head Office / Bole',
+    accountType: 'bank',
+  },
+  {
+    label: 'Hibret Bank',
+    bankName: 'Hibret Bank',
+    swiftOrShortcode: 'UNTDETAA',
+    defaultBranch: 'Addis Ababa Branch',
+    accountType: 'bank',
+  },
+];
+
+export const DIGITAL_WALLET_PRESETS: BankInstitutionPreset[] = [
+  {
+    label: 'Telebirr',
+    bankName: 'Ethio Telecom (Telebirr)',
+    swiftOrShortcode: '*127#',
+    defaultBranch: 'Telebirr Merchant / SuperApp',
+    accountType: 'mobile_money',
+  },
+  {
+    label: 'CBE Birr',
+    bankName: 'Commercial Bank of Ethiopia (CBE Birr)',
+    swiftOrShortcode: '*847#',
+    defaultBranch: 'CBE Birr Wallet',
+    accountType: 'mobile_money',
+  },
+  {
+    label: 'M-Pesa',
+    bankName: 'Safaricom M-Pesa Ethiopia',
+    swiftOrShortcode: '*733#',
+    defaultBranch: 'M-Pesa Business / Wallet',
+    accountType: 'mobile_money',
+  },
+  {
+    label: 'Amole',
+    bankName: 'Dashen Bank (Amole)',
+    swiftOrShortcode: 'Amole App',
+    defaultBranch: 'Amole Digital Wallet',
+    accountType: 'mobile_money',
+  },
+  {
+    label: 'Chapa',
+    bankName: 'Chapa Financial Technologies',
+    swiftOrShortcode: 'Merchant Portal',
+    defaultBranch: 'Online Gateway Wallet',
+    accountType: 'mobile_money',
+  },
+  {
+    label: 'Kacha',
+    bankName: 'Kacha Digital Financial Service',
+    swiftOrShortcode: 'Kacha App',
+    defaultBranch: 'Mobile Money Wallet',
+    accountType: 'mobile_money',
+  },
+];
+
+export function validateBankBalanceInput(input: {
+  accountName: string;
+  bankName: string;
+  balance: number;
+  asOfDate: string;
+}): string | null {
+  if (!input.accountName.trim()) return 'Account name is required.';
+  if (!input.bankName.trim()) return 'Bank or institution name is required.';
+  if (!Number.isFinite(input.balance) || input.balance < 0) {
+    return 'Balance cannot be negative.';
+  }
+  if (!input.asOfDate.trim()) return 'As-of date is required.';
   return null;
 }
 

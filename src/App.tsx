@@ -6,6 +6,7 @@ import {
   FileText,
   FolderKanban,
   Globe,
+  Landmark,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -39,6 +40,7 @@ import { CustomersView } from './components/CustomersView';
 import { ProjectsView } from './components/ProjectsView';
 import { DomainsView } from './components/DomainsView';
 import { ExpensesView } from './components/ExpensesView';
+import { BankingView } from './components/BankingView';
 import { InvoicesQuotesView } from './components/InvoicesQuotesView';
 import { type AdminTab, OverviewView } from './components/OverviewView';
 import { PaymentsView } from './components/PaymentsView';
@@ -69,6 +71,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'domains', label: 'Domain Expiry', icon: Globe },
   { id: 'sms', label: 'SMS Center', icon: MessageSquare },
   { id: 'expenses', label: 'Expenses', icon: Receipt },
+  { id: 'banking', label: 'Banking', icon: Landmark },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
   { id: 'users', label: 'Team Users', icon: ShieldCheck, masterOnly: true },
   { id: 'settings', label: 'Settings', icon: Settings },
@@ -185,6 +188,7 @@ export default function App() {
       activeTab === 'projects' ||
       activeTab === 'invoices' ||
       activeTab === 'overview' ||
+      activeTab === 'banking' ||
       activeTab === 'reports'
     ) {
       fetchSnapshot()
@@ -676,10 +680,19 @@ export default function App() {
                   />
                 )}
 
+                {activeTab === 'banking' && (
+                  <BankingView
+                    snapshot={snapshot}
+                    onSnapshotChange={setSnapshot}
+                    onNavigate={setActiveTab}
+                  />
+                )}
+
                 {activeTab === 'reports' && (
                   <ReportsView
                     snapshot={snapshot}
                     currentUser={currentUser}
+                    onSnapshotChange={setSnapshot}
                     onNavigate={setActiveTab}
                     onQuickSmsFromDomain={handleQuickSmsFromDomain}
                     onQuickSmsFromPayment={handleQuickSmsFromPayment}

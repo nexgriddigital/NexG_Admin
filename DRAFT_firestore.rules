@@ -296,6 +296,25 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidBankBalance(data) {
+      return data.keys().hasAll(['id', 'accountName', 'bankName', 'accountNumber', 'accountType', 'balance', 'asOfDate', 'notes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'accountName', 'bankName', 'accountNumber', 'accountHolder', 'branchName', 'swiftOrShortcode', 'accountType', 'balance', 'asOfDate', 'status', 'notes', 'createdAt', 'updatedAt'])
+        && isPositiveInt(data.id)
+        && data.accountName is string && data.accountName.size() >= 1 && data.accountName.size() <= 160
+        && data.bankName is string && data.bankName.size() >= 1 && data.bankName.size() <= 160
+        && data.accountNumber is string && data.accountNumber.size() <= 80
+        && (!('accountHolder' in data) || (data.accountHolder is string && data.accountHolder.size() <= 160))
+        && (!('branchName' in data) || (data.branchName is string && data.branchName.size() <= 160))
+        && (!('swiftOrShortcode' in data) || (data.swiftOrShortcode is string && data.swiftOrShortcode.size() <= 60))
+        && data.accountType in ['bank', 'mobile_money', 'cash']
+        && isNonNegNumber(data.balance)
+        && data.asOfDate is string && data.asOfDate.size() >= 4 && data.asOfDate.size() <= 20
+        && (!('status' in data) || data.status in ['active', 'inactive'])
+        && data.notes is string && data.notes.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Team Users (Master-only provisioning; self-get allowed for verified staff login check)
     match /teamUsers/{userKey} {
       allow get: if isValidId(userKey) && (
@@ -444,6 +463,26 @@ service cloud.firestore {
         && isTeamMember()
         && hasValidProjectRefIfSet(incoming());
       allow delete: if isValidId(expenseId) && isTeamMember();
+    }
+
+    // Bank Balances
+    match /bankBalances/{bankBalanceId} {
+      allow get: if isValidId(bankBalanceId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isValidId(bankBalanceId)
+        && isValidBankBalance(incoming())
+        && string(incoming().id) == bankBalanceId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isTeamMember();
+      allow update: if isValidId(bankBalanceId)
+        && isValidBankBalance(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['accountName', 'bankName', 'accountNumber', 'accountHolder', 'branchName', 'swiftOrShortcode', 'accountType', 'balance', 'asOfDate', 'status', 'notes', 'updatedAt'])
+        && isTeamMember();
+      allow delete: if isValidId(bankBalanceId) && isTeamMember();
     }
 
     // SMS Logs

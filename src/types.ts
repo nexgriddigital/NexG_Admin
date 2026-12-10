@@ -193,6 +193,25 @@ export interface PublicBillingDocument {
   items: DocumentLineItem[];
 }
 
+export type BankAccountType = 'bank' | 'mobile_money' | 'cash';
+
+export interface BankBalance {
+  id: number;
+  accountName: string;
+  bankName: string;
+  accountNumber: string;
+  accountHolder?: string;
+  branchName?: string;
+  swiftOrShortcode?: string;
+  accountType: BankAccountType;
+  balance: number;
+  asOfDate: string;
+  status?: 'active' | 'inactive';
+  notes: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface AgencySnapshot {
   customers: Customer[];
   projects: Project[];
@@ -201,4 +220,6 @@ export interface AgencySnapshot {
   expenses: Expense[];
   smsLogs: SmsLog[];
   documents: BillingDocument[];
+  bankBalances: BankBalance[];
 }
+

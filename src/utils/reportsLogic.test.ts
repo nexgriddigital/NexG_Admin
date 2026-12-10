@@ -2,12 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AgencySnapshot } from '../types';
 import {
+  buildBankBalancesSummary,
   buildClientRevenueReport,
   buildDomainPortfolioReport,
   buildFinancialReport,
+  buildGeneralLedgerReport,
   buildOperationsReport,
   buildReceivablesAgingReport,
   buildReportCsv,
+  buildTrialBalanceReport,
   escapeCsvCell,
   filterSnapshotByPeriod,
   resolveReportDateRange,
@@ -264,6 +267,38 @@ const SAMPLE_SNAPSHOT: AgencySnapshot = {
       createdAt: '2026-11-01T00:00:00.000Z',
     },
   ],
+  bankBalances: [
+    {
+      id: 1,
+      accountName: 'CBE Agency Operating',
+      bankName: 'Commercial Bank of Ethiopia',
+      accountNumber: '1000123456789',
+      accountHolder: 'Nexgrid Digital Solutions',
+      branchName: 'Bole Branch',
+      swiftOrShortcode: 'CBETETAA',
+      accountType: 'bank',
+      balance: 1600,
+      asOfDate: '2026-11-30',
+      status: 'active',
+      notes: 'Primary bank account',
+      createdAt: '2026-11-30T00:00:00.000Z',
+    },
+    {
+      id: 2,
+      accountName: 'Telebirr Merchant',
+      bankName: 'Ethio Telecom Telebirr',
+      accountNumber: '+251911000111',
+      accountHolder: 'Nexgrid Digital Solutions',
+      branchName: 'Telebirr Merchant / SuperApp',
+      swiftOrShortcode: '*127#',
+      accountType: 'mobile_money',
+      balance: 400,
+      asOfDate: '2026-11-30',
+      status: 'active',
+      notes: 'Digital collections wallet',
+      createdAt: '2026-11-30T00:00:00.000Z',
+    },
+  ],
 };
 
 test('resolveReportDateRange calculates month, quarter, ytd, and custom ranges accurately', () => {
@@ -386,3 +421,92 @@ test('escapeCsvCell neutralizes spreadsheet formula injection and buildReportCsv
   assert.match(csv.csvContent, /Collected Revenue \(ETB\)/);
   assert.match(csv.csvContent, /TOTAL \(All Time\),3000,400,2600,600,2000/);
 });
+
+test('buildGeneralLedgerReport emits balanced double-entry lines and computes account running balances', () => {
+  const allBounds = resolveReportDateRange('all');
+  const glAll = buildGeneralLedgerReport(SAMPLE_SNAPSHOT, allBounds, 'all');
+
+  // 3 contract recognitions (6) + 2 collections (4) + 2 expenses (4) = 14 lines
+  assert.equal(glAll.entryCount, 14);
+  assert.equal(glAll.isBalanced, true);
+  assert.equal(glAll.totalDebits, glAll.totalCredits);
+  assert.equal(glAll.totalDebits, 10500);
+  assert.equal(glAll.rows[0].runningBalance, null);
+
+  // November-only Cash & Bank (1010) ledger starts with Oct opening balance 2000 - 400 = 1600
+  const novBounds = resolveReportDateRange('custom', '2026-11-01', '2026-11-30');
+  const cashNov = buildGeneralLedgerReport(SAMPLE_SNAPSHOT, novBounds, '1010');
+  assert.equal(cashNov.selectedAccount?.code, '1010');
+  assert.equal(cashNov.openingBalance, 1600);
+  assert.equal(cashNov.rows.length, 2); // +1000 receipt Nov 5, -600 drawing Nov 18
+  assert.equal(cashNov.rows[0].runningBalance, 2600);
+  assert.equal(cashNov.rows[1].runningBalance, 2000);
+  assert.equal(cashNov.closingBalance, 2000);
+});
+
+test('buildTrialBalanceReport guarantees Debit == Credit across opening, period, and closing plus bank reconciliation', () => {
+  const allBounds = resolveReportDateRange('all');
+  const tbAll = buildTrialBalanceReport(SAMPLE_SNAPSHOT, allBounds);
+
+  assert.equal(tbAll.isPeriodBalanced, true);
+  assert.equal(tbAll.isEndingBalanced, true);
+  assert.equal(tbAll.totalEndingDebits, 6500);
+  assert.equal(tbAll.totalEndingCredits, 6500);
+
+  const cashRow = tbAll.rows.find((r) => r.code === '1010')!;
+  const arRow = tbAll.rows.find((r) => r.code === '1200')!;
+  const revRow = tbAll.rows.find((r) => r.code === '4000')!;
+  assert.equal(cashRow.endingDebit, 2000);
+  assert.equal(arRow.endingDebit, 3500);
+  assert.equal(revRow.endingCredit, 6500);
+  assert.equal(tbAll.bookCashBalance, 2000);
+  assert.equal(tbAll.recordedBankTotal, 2000);
+  assert.equal(tbAll.reconciliationVariance, 0);
+
+  const novBounds = resolveReportDateRange('custom', '2026-11-01', '2026-11-30');
+  const tbNov = buildTrialBalanceReport(SAMPLE_SNAPSHOT, novBounds);
+  assert.equal(tbNov.totalOpeningDebits, 2000);
+  assert.equal(tbNov.totalOpeningCredits, 2000);
+  assert.equal(tbNov.totalPeriodDebits, 6100);
+  assert.equal(tbNov.totalPeriodCredits, 6100);
+  assert.equal(tbNov.totalEndingDebits, 6500);
+  assert.equal(tbNov.totalEndingCredits, 6500);
+});
+
+test('buildBankBalancesSummary and CSV exports for general_ledger, trial_balance, and bank_balances work cleanly', () => {
+  const summary = buildBankBalancesSummary(
+    SAMPLE_SNAPSHOT.bankBalances,
+    SAMPLE_SNAPSHOT.payments,
+    SAMPLE_SNAPSHOT.expenses
+  );
+  assert.equal(summary.accountCount, 2);
+  assert.equal(summary.totalRecordedBalance, 2000);
+  assert.equal(summary.bankSubtotal, 1600);
+  assert.equal(summary.mobileMoneySubtotal, 400);
+  assert.equal(summary.cashSubtotal, 0);
+  assert.equal(summary.bookCashBalance, 2000);
+  assert.equal(summary.reconciliationVariance, 0);
+  assert.equal(summary.latestAsOfDate, '2026-11-30');
+
+  const bounds = resolveReportDateRange('all');
+  const ref = new Date('2026-12-01T12:00:00Z');
+
+  const glCsv = buildReportCsv('general_ledger', SAMPLE_SNAPSHOT, bounds, ref);
+  assert.equal(glCsv.filename, 'nexgrid-general-ledger-2026-12-01.csv');
+  assert.match(glCsv.csvContent, /Account Code/);
+  assert.match(glCsv.csvContent, /Balanced,10500,10500/);
+
+  const tbCsv = buildReportCsv('trial_balance', SAMPLE_SNAPSHOT, bounds, ref);
+  assert.equal(tbCsv.filename, 'nexgrid-trial-balance-2026-12-01.csv');
+  assert.match(tbCsv.csvContent, /Ending Debit \(ETB\)/);
+  assert.match(tbCsv.csvContent, /BALANCED,0,0,10500,10500,6500,6500/);
+
+  const bankCsv = buildReportCsv('bank_balances', SAMPLE_SNAPSHOT, bounds, ref);
+  assert.equal(bankCsv.filename, 'nexgrid-bank-balances-2026-12-01.csv');
+  assert.match(bankCsv.csvContent, /Account Holder/);
+  assert.match(bankCsv.csvContent, /CBETETAA/);
+  assert.match(bankCsv.csvContent, /\*127#/);
+  assert.match(bankCsv.csvContent, /CBE Agency Operating/);
+  assert.match(bankCsv.csvContent, /TOTAL RECORDED BANK & CASH,,,,,,,,2026-11-30,2000/);
+});
+

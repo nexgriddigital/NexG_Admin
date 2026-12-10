@@ -11,10 +11,13 @@ import {
   calculatePaymentSummary,
   computeInvoiceStatus,
   computePaymentStatus,
+  DIGITAL_WALLET_PRESETS,
   emailToDocId,
+  ETHIOPIAN_BANK_PRESETS,
   formatMoney,
   formatPaymentMethod,
   generateNextDocumentNumber,
+  getBankAccountTypeLabel,
   getCustomerProjects,
   getDocumentWatermarkLabel,
   getDomainExpiryStatus,
@@ -25,6 +28,7 @@ import {
   parsePaymentMethod,
   PAYMENT_METHOD_CHOICES,
   SMS_MAX_CHARS,
+  validateBankBalanceInput,
   validateCustomerInput,
   validateDocumentInput,
   validateDomainInput,
@@ -621,4 +625,69 @@ test('getDocumentWatermarkLabel returns ACCEPTED or PAID only for settled/accept
   assert.equal(getDocumentWatermarkLabel('declined'), null);
 });
 
+test('validateBankBalanceInput and getBankAccountTypeLabel validate and label bank accounts cleanly', () => {
+  assert.equal(getBankAccountTypeLabel('bank'), 'Bank Account');
+  assert.equal(getBankAccountTypeLabel('mobile_money'), 'Mobile Money');
+  assert.equal(getBankAccountTypeLabel('cash'), 'Cash on Hand');
+
+  assert.ok(
+    validateBankBalanceInput({
+      accountName: '   ',
+      bankName: 'CBE',
+      balance: 1000,
+      asOfDate: '2026-12-01',
+    })
+  );
+  assert.ok(
+    validateBankBalanceInput({
+      accountName: 'Operating',
+      bankName: '',
+      balance: 1000,
+      asOfDate: '2026-12-01',
+    })
+  );
+  assert.ok(
+    validateBankBalanceInput({
+      accountName: 'Operating',
+      bankName: 'CBE',
+      balance: -1,
+      asOfDate: '2026-12-01',
+    })
+  );
+  assert.ok(
+    validateBankBalanceInput({
+      accountName: 'Operating',
+      bankName: 'CBE',
+      balance: 500,
+      asOfDate: ' ',
+    })
+  );
+  assert.equal(
+    validateBankBalanceInput({
+      accountName: 'Operating',
+      bankName: 'CBE',
+      balance: 0,
+      asOfDate: '2026-12-01',
+    }),
+    null
+  );
+});
+
+test('ETHIOPIAN_BANK_PRESETS and DIGITAL_WALLET_PRESETS provide Ethiopian banks and Telebirr/mobile wallets', () => {
+  const bankLabels = ETHIOPIAN_BANK_PRESETS.map((p) => p.label);
+  assert.ok(bankLabels.includes('CBE'));
+  assert.ok(bankLabels.includes('Awash Bank'));
+  assert.ok(bankLabels.includes('Abyssinia'));
+  assert.ok(ETHIOPIAN_BANK_PRESETS.every((p) => p.accountType === 'bank'));
+
+  const walletLabels = DIGITAL_WALLET_PRESETS.map((p) => p.label);
+  assert.ok(walletLabels.includes('Telebirr'));
+  assert.ok(walletLabels.includes('CBE Birr'));
+  assert.ok(walletLabels.includes('M-Pesa'));
+  assert.ok(
+    DIGITAL_WALLET_PRESETS.every((p) => p.accountType === 'mobile_money')
+  );
+  const telebirr = DIGITAL_WALLET_PRESETS.find((p) => p.label === 'Telebirr')!;
+  assert.equal(telebirr.swiftOrShortcode, '*127#');
+});
 

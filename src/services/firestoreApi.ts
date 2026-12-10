@@ -39,6 +39,8 @@ import type {
   AgencySnapshot,
   AppUser,
   AuthStatusResponse,
+  BankAccountType,
+  BankBalance,
   BillingDocument,
   Customer,
   DocumentLineItem,
@@ -61,6 +63,7 @@ import {
   emailToDocId,
   generateNextDocumentNumber,
   normalizeSmsMsisdn,
+  validateBankBalanceInput,
   validateCustomerInput,
   validateDocumentInput,
   validateDomainInput,
@@ -1178,6 +1181,73 @@ async function seedDemoRecordsBatch(metaExists: boolean = false): Promise<void> 
     });
   }
 
+  const bankBalancesData = [
+    {
+      id: 1,
+      accountName: 'CBE Agency Operating',
+      bankName: 'Commercial Bank of Ethiopia',
+      accountNumber: '100048291042',
+      accountHolder: 'Nexgrid Digital Solutions',
+      branchName: 'Bole Medhanialem Branch',
+      swiftOrShortcode: 'CBETETAA',
+      accountType: 'bank' as const,
+      balance: 2128,
+      asOfDate: offsetIsoDate(0),
+      status: 'active' as const,
+      notes: 'Primary bank settlement account for client wire transfers',
+    },
+    {
+      id: 2,
+      accountName: 'Awash Bank Operations',
+      bankName: 'Awash Bank',
+      accountNumber: '0132098412500',
+      accountHolder: 'Nexgrid Digital Solutions',
+      branchName: 'Kazanchis Branch',
+      swiftOrShortcode: 'AWINETAA',
+      accountType: 'bank' as const,
+      balance: 600,
+      asOfDate: offsetIsoDate(0),
+      status: 'active' as const,
+      notes: 'Secondary bank account for hosting & contractor settlements',
+    },
+    {
+      id: 3,
+      accountName: 'Telebirr Merchant Wallet',
+      bankName: 'Ethio Telecom (Telebirr)',
+      accountNumber: '+251911245890',
+      accountHolder: 'Nexgrid Digital Solutions',
+      branchName: 'Telebirr Merchant / SuperApp',
+      swiftOrShortcode: '*127#',
+      accountType: 'mobile_money' as const,
+      balance: 800,
+      asOfDate: offsetIsoDate(0),
+      status: 'active' as const,
+      notes: 'Mobile money deposits & instant client retainers',
+    },
+    {
+      id: 4,
+      accountName: 'CBE Birr Wallet',
+      bankName: 'Commercial Bank of Ethiopia (CBE Birr)',
+      accountNumber: '+251911245890',
+      accountHolder: 'Amanueal Getahun',
+      branchName: 'CBE Birr Digital Wallet',
+      swiftOrShortcode: '*847#',
+      accountType: 'mobile_money' as const,
+      balance: 300,
+      asOfDate: offsetIsoDate(0),
+      status: 'active' as const,
+      notes: 'Quick mobile wallet collections & domain renewals',
+    },
+  ];
+
+  for (const bb of bankBalancesData) {
+    batch.set(doc(db, 'bankBalances', String(bb.id)), {
+      ...bb,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
   const metaRef = doc(db, 'meta', 'config');
   if (metaExists) {
     batch.update(metaRef, {
@@ -1235,6 +1305,7 @@ export async function fetchSnapshot(): Promise<AgencySnapshot> {
       smsSnap,
       docsSnap,
       publicDocsSnap,
+      bankBalancesSnap,
     ] = await Promise.all([
       getDocs(query(collection(db, 'customers'), orderBy('id', 'desc'))),
       getDocs(query(collection(db, 'projects'), orderBy('id', 'desc'))),
@@ -1244,6 +1315,7 @@ export async function fetchSnapshot(): Promise<AgencySnapshot> {
       getDocs(query(collection(db, 'smsLogs'), orderBy('id', 'desc'))),
       getDocs(query(collection(db, 'documents'), orderBy('id', 'desc'))),
       getDocs(collection(db, 'publicDocuments')),
+      getDocs(query(collection(db, 'bankBalances'), orderBy('id', 'desc'))),
     ]);
 
     const customers: Customer[] = customersSnap.docs.map((s) => {
@@ -1485,7 +1557,40 @@ export async function fetchSnapshot(): Promise<AgencySnapshot> {
       await Promise.all(syncUpdates);
     }
 
-    return { customers, projects, payments, domains, expenses, smsLogs, documents };
+    const validBankTypes: BankAccountType[] = ['bank', 'mobile_money', 'cash'];
+    const bankBalances: BankBalance[] = bankBalancesSnap.docs
+      .map((s) => {
+        const d = s.data();
+        const rawType = String(d.accountType || 'bank') as BankAccountType;
+        return {
+          id: Number(d.id),
+          accountName: String(d.accountName || ''),
+          bankName: String(d.bankName || ''),
+          accountNumber: String(d.accountNumber || ''),
+          accountHolder: String(d.accountHolder || ''),
+          branchName: String(d.branchName || ''),
+          swiftOrShortcode: String(d.swiftOrShortcode || ''),
+          accountType: validBankTypes.includes(rawType) ? rawType : 'bank',
+          balance: Math.max(0, Number(d.balance) || 0),
+          asOfDate: String(d.asOfDate || ''),
+          status: d.status === 'inactive' ? ('inactive' as const) : ('active' as const),
+          notes: String(d.notes || ''),
+          createdAt: tsToIso(d.createdAt, new Date().toISOString()),
+          updatedAt: tsToIso(d.updatedAt, ''),
+        };
+      })
+      .sort((a, b) => b.balance - a.balance || a.accountName.localeCompare(b.accountName));
+
+    return {
+      customers,
+      projects,
+      payments,
+      domains,
+      expenses,
+      smsLogs,
+      documents,
+      bankBalances,
+    };
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'snapshot');
   }
@@ -2073,6 +2178,110 @@ export async function deleteExpense(id: number): Promise<AgencySnapshot> {
   return fetchSnapshot();
 }
 
+export async function createBankBalance(data: {
+  accountName: string;
+  bankName: string;
+  accountNumber: string;
+  accountHolder?: string;
+  branchName?: string;
+  swiftOrShortcode?: string;
+  accountType: BankAccountType;
+  balance: number;
+  asOfDate: string;
+  status?: 'active' | 'inactive';
+  notes: string;
+}): Promise<AgencySnapshot> {
+  const err = validateBankBalanceInput(data);
+  if (err) throw new Error(err);
+
+  const id = generateNumericId();
+  const path = `bankBalances/${id}`;
+  const validTypes: BankAccountType[] = ['bank', 'mobile_money', 'cash'];
+  const safeType: BankAccountType = validTypes.includes(data.accountType)
+    ? data.accountType
+    : 'bank';
+  const safeStatus = data.status === 'inactive' ? 'inactive' : 'active';
+
+  try {
+    await setDoc(doc(db, 'bankBalances', String(id)), {
+      id,
+      accountName: clip(data.accountName, 160),
+      bankName: clip(data.bankName, 160),
+      accountNumber: clip(data.accountNumber, 80),
+      accountHolder: clip(data.accountHolder || '', 160),
+      branchName: clip(data.branchName || '', 160),
+      swiftOrShortcode: clip(data.swiftOrShortcode || '', 60),
+      accountType: safeType,
+      balance: Math.max(0, Number(data.balance) || 0),
+      asOfDate: clip(data.asOfDate, 20),
+      status: safeStatus,
+      notes: clip(data.notes, 500),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+  return fetchSnapshot();
+}
+
+export async function updateBankBalance(
+  id: number,
+  data: {
+    accountName: string;
+    bankName: string;
+    accountNumber: string;
+    accountHolder?: string;
+    branchName?: string;
+    swiftOrShortcode?: string;
+    accountType: BankAccountType;
+    balance: number;
+    asOfDate: string;
+    status?: 'active' | 'inactive';
+    notes: string;
+  }
+): Promise<AgencySnapshot> {
+  const err = validateBankBalanceInput(data);
+  if (err) throw new Error(err);
+
+  const path = `bankBalances/${id}`;
+  const validTypes: BankAccountType[] = ['bank', 'mobile_money', 'cash'];
+  const safeType: BankAccountType = validTypes.includes(data.accountType)
+    ? data.accountType
+    : 'bank';
+  const safeStatus = data.status === 'inactive' ? 'inactive' : 'active';
+
+  try {
+    await updateDoc(doc(db, 'bankBalances', String(id)), {
+      accountName: clip(data.accountName, 160),
+      bankName: clip(data.bankName, 160),
+      accountNumber: clip(data.accountNumber, 80),
+      accountHolder: clip(data.accountHolder || '', 160),
+      branchName: clip(data.branchName || '', 160),
+      swiftOrShortcode: clip(data.swiftOrShortcode || '', 60),
+      accountType: safeType,
+      balance: Math.max(0, Number(data.balance) || 0),
+      asOfDate: clip(data.asOfDate, 20),
+      status: safeStatus,
+      notes: clip(data.notes, 500),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+  return fetchSnapshot();
+}
+
+export async function deleteBankBalance(id: number): Promise<AgencySnapshot> {
+  const path = `bankBalances/${id}`;
+  try {
+    await deleteDoc(doc(db, 'bankBalances', String(id)));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+  return fetchSnapshot();
+}
+
 export interface SmsDeliveryConfig {
   configured: boolean;
   relayUrl: string;
@@ -2623,6 +2832,7 @@ export async function resetAgencyData(
       'documents',
       'publicDocuments',
       'smsLogs',
+      'bankBalances',
       'expenses',
       'domains',
       'payments',

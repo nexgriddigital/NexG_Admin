@@ -650,49 +650,126 @@ export function PaymentsView({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
                 transition={{ duration: 0.16 }}
-                className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-lg border border-slate-200 bg-slate-50/70 p-3"
+                className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3"
               >
-                <div>
-                  <label
-                    htmlFor="pay-bank-name"
-                    className="block text-xs font-medium text-slate-700 mb-1"
-                  >
-                    Bank Name *
-                  </label>
-                  <input
-                    id="pay-bank-name"
-                    type="text"
-                    required
-                    value={form.bankName}
-                    onChange={(e) =>
-                      setForm({ ...form, bankName: e.target.value })
-                    }
-                    placeholder="e.g. Commercial Bank of Ethiopia"
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
-                  />
-                </div>
+                {(snapshot.bankBalances || []).some(
+                  (b) => b.accountType === 'bank' && b.status !== 'inactive'
+                ) && (
+                  <div>
+                    <label
+                      htmlFor="pay-saved-bank"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      Quick-fill from saved bank accounts
+                    </label>
+                    <select
+                      id="pay-saved-bank"
+                      defaultValue=""
+                      onChange={(e) => {
+                        const chosen = (snapshot.bankBalances || []).find(
+                          (b) => String(b.id) === e.target.value
+                        );
+                        if (!chosen) return;
+                        setForm((prev) => ({
+                          ...prev,
+                          bankName: chosen.bankName,
+                          bankAccount: chosen.accountNumber,
+                        }));
+                      }}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:border-blue-700 focus:outline-none"
+                    >
+                      <option value="">
+                        -- Choose a saved agency bank account --
+                      </option>
+                      {(snapshot.bankBalances || [])
+                        .filter(
+                          (b) =>
+                            b.accountType === 'bank' && b.status !== 'inactive'
+                        )
+                        .map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.accountName} — {b.bankName} (
+                            {b.accountNumber || 'No #'})
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                )}
 
-                <div>
-                  <label
-                    htmlFor="pay-bank-account"
-                    className="block text-xs font-medium text-slate-700 mb-1"
-                  >
-                    Account Number *
-                  </label>
-                  <input
-                    id="pay-bank-account"
-                    type="text"
-                    required
-                    value={form.bankAccount}
-                    onChange={(e) =>
-                      setForm({ ...form, bankAccount: e.target.value })
-                    }
-                    placeholder="e.g. 1000123456789"
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label
+                      htmlFor="pay-bank-name"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      Bank Name *
+                    </label>
+                    <input
+                      id="pay-bank-name"
+                      type="text"
+                      required
+                      value={form.bankName}
+                      onChange={(e) =>
+                        setForm({ ...form, bankName: e.target.value })
+                      }
+                      placeholder="e.g. Commercial Bank of Ethiopia"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="pay-bank-account"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      Account Number *
+                    </label>
+                    <input
+                      id="pay-bank-account"
+                      type="text"
+                      required
+                      value={form.bankAccount}
+                      onChange={(e) =>
+                        setForm({ ...form, bankAccount: e.target.value })
+                      }
+                      placeholder="e.g. 1000123456789"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+                    />
+                  </div>
                 </div>
               </motion.div>
             )}
+
+            {form.method === 'Telebirr' &&
+              (snapshot.bankBalances || []).some(
+                (b) =>
+                  b.accountType === 'mobile_money' && b.status !== 'inactive'
+              ) && (
+                <motion.div
+                  key="pay-wallet-ref"
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.16 }}
+                  className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 text-xs text-emerald-900"
+                >
+                  <p className="font-semibold">Saved Digital Wallets</p>
+                  <div className="mt-1 space-y-0.5 text-emerald-800">
+                    {(snapshot.bankBalances || [])
+                      .filter(
+                        (b) =>
+                          b.accountType === 'mobile_money' &&
+                          b.status !== 'inactive'
+                      )
+                      .map((w) => (
+                        <div key={w.id} className="font-mono">
+                          {w.accountName}: {w.accountNumber || w.bankName}
+                          {w.swiftOrShortcode ? ` (${w.swiftOrShortcode})` : ''}
+                        </div>
+                      ))}
+                  </div>
+                </motion.div>
+              )}
           </AnimatePresence>
 
           <div>

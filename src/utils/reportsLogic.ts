@@ -1,5 +1,7 @@
 import type {
   AgencySnapshot,
+  BankAccountType,
+  BankBalance,
   BillingDocument,
   Customer,
   DomainRecord,
@@ -11,6 +13,7 @@ import type {
 } from '../types';
 import {
   calculateDomainDaysRemaining,
+  getBankAccountTypeLabel,
   getDomainExpiryStatus,
   parsePaymentMethod,
   SMS_TEMPLATE_DEFINITIONS,
@@ -19,6 +22,9 @@ import {
 
 export type ReportTabId =
   | 'financial'
+  | 'general_ledger'
+  | 'trial_balance'
+  | 'bank_balances'
   | 'receivables'
   | 'clients'
   | 'domains'
@@ -194,6 +200,113 @@ export interface OperationsReportData {
   loggedManualSms: number;
   failedSms: number;
   smsByCategory: SmsCategoryBreakdownRow[];
+}
+
+export type AccountCode = '1010' | '1200' | '3100' | '4000' | '5000';
+export type AccountCategory = 'asset' | 'equity' | 'revenue' | 'expense';
+export type AccountNormalSide = 'debit' | 'credit';
+
+export interface ChartAccountDefinition {
+  code: AccountCode;
+  name: string;
+  category: AccountCategory;
+  normalSide: AccountNormalSide;
+}
+
+export const CHART_OF_ACCOUNTS: ChartAccountDefinition[] = [
+  { code: '1010', name: 'Cash & Bank', category: 'asset', normalSide: 'debit' },
+  {
+    code: '1200',
+    name: 'Accounts Receivable',
+    category: 'asset',
+    normalSide: 'debit',
+  },
+  {
+    code: '3100',
+    name: "Owner's Drawings",
+    category: 'equity',
+    normalSide: 'debit',
+  },
+  {
+    code: '4000',
+    name: 'Service Revenue',
+    category: 'revenue',
+    normalSide: 'credit',
+  },
+  {
+    code: '5000',
+    name: 'Direct Costs (CoGS)',
+    category: 'expense',
+    normalSide: 'debit',
+  },
+];
+
+export interface GeneralLedgerRow {
+  entryId: string;
+  date: string;
+  sourceType: 'payment_contract' | 'payment_collection' | 'expense_cogs' | 'expense_drawings';
+  sourceLabel: string;
+  accountCode: AccountCode;
+  accountName: string;
+  description: string;
+  counterparty: string;
+  reference: string;
+  debit: number;
+  credit: number;
+  runningBalance: number | null;
+}
+
+export interface GeneralLedgerReportData {
+  accountFilter: 'all' | AccountCode;
+  selectedAccount: ChartAccountDefinition | null;
+  openingBalance: number;
+  closingBalance: number;
+  totalDebits: number;
+  totalCredits: number;
+  isBalanced: boolean;
+  entryCount: number;
+  rows: GeneralLedgerRow[];
+}
+
+export interface TrialBalanceRow {
+  code: AccountCode;
+  name: string;
+  category: AccountCategory;
+  normalSide: AccountNormalSide;
+  openingDebit: number;
+  openingCredit: number;
+  periodDebits: number;
+  periodCredits: number;
+  endingDebit: number;
+  endingCredit: number;
+  netSignedEnding: number;
+}
+
+export interface TrialBalanceReportData {
+  rows: TrialBalanceRow[];
+  totalOpeningDebits: number;
+  totalOpeningCredits: number;
+  totalPeriodDebits: number;
+  totalPeriodCredits: number;
+  totalEndingDebits: number;
+  totalEndingCredits: number;
+  isPeriodBalanced: boolean;
+  isEndingBalanced: boolean;
+  bookCashBalance: number;
+  recordedBankTotal: number;
+  reconciliationVariance: number;
+}
+
+export interface BankBalancesSummary {
+  accountCount: number;
+  totalRecordedBalance: number;
+  bankSubtotal: number;
+  mobileMoneySubtotal: number;
+  cashSubtotal: number;
+  bookCashBalance: number;
+  reconciliationVariance: number;
+  latestAsOfDate: string;
+  accounts: BankBalance[];
 }
 
 const MONTH_SHORT_NAMES = [
@@ -896,6 +1009,444 @@ export function buildOperationsReport(
   };
 }
 
+interface RawJournalLine {
+  entryId: string;
+  date: string;
+  sortBucket: number;
+  sortId: number;
+  lineOrder: number;
+  sourceType: GeneralLedgerRow['sourceType'];
+  sourceLabel: string;
+  accountCode: AccountCode;
+  accountName: string;
+  description: string;
+  counterparty: string;
+  reference: string;
+  debit: number;
+  credit: number;
+}
+
+const ACCOUNT_MAP = new Map<AccountCode, ChartAccountDefinition>(
+  CHART_OF_ACCOUNTS.map((acc) => [acc.code, acc])
+);
+
+function getAccountName(code: AccountCode): string {
+  return ACCOUNT_MAP.get(code)?.name || code;
+}
+
+function resolveContractRecognitionDate(p: Payment): string {
+  const createdIso = (p.createdAt || '').trim().slice(0, 10);
+  const paidIso = (p.paidDate || '').trim().slice(0, 10);
+  const dueIso = (p.dueDate || '').trim().slice(0, 10);
+  const validCreated = /^\d{4}-\d{2}-\d{2}$/.test(createdIso) ? createdIso : '';
+  const validPaid = /^\d{4}-\d{2}-\d{2}$/.test(paidIso) ? paidIso : '';
+  const validDue = /^\d{4}-\d{2}-\d{2}$/.test(dueIso) ? dueIso : '';
+
+  if (validCreated && validPaid) {
+    return validCreated <= validPaid ? validCreated : validPaid;
+  }
+  return validCreated || validPaid || validDue || '';
+}
+
+function buildAllJournalLines(
+  payments: Payment[],
+  expenses: Expense[]
+): RawJournalLine[] {
+  const lines: RawJournalLine[] = [];
+
+  for (const p of payments) {
+    const contract = roundMoney(Math.max(0, Number(p.contractAmount) || 0));
+    const paid = roundMoney(Math.max(0, Number(p.paidAmount) || 0));
+    const customerLabel = p.customerName?.trim() || `Customer #${p.customerId}`;
+    const projectLabel = p.projectTitle?.trim() || 'Client Contract';
+
+    if (contract > 0) {
+      const recDate = resolveContractRecognitionDate(p);
+      const entryId = `PAY-BILL-${p.id}`;
+      lines.push(
+        {
+          entryId,
+          date: recDate,
+          sortBucket: 1,
+          sortId: p.id,
+          lineOrder: 1,
+          sourceType: 'payment_contract',
+          sourceLabel: 'Contract Billed',
+          accountCode: '1200',
+          accountName: getAccountName('1200'),
+          description: `Contract recognized — ${projectLabel}`,
+          counterparty: customerLabel,
+          reference: p.reference?.trim() || `PAY-${p.id}`,
+          debit: contract,
+          credit: 0,
+        },
+        {
+          entryId,
+          date: recDate,
+          sortBucket: 1,
+          sortId: p.id,
+          lineOrder: 2,
+          sourceType: 'payment_contract',
+          sourceLabel: 'Contract Billed',
+          accountCode: '4000',
+          accountName: getAccountName('4000'),
+          description: `Service revenue — ${projectLabel}`,
+          counterparty: customerLabel,
+          reference: p.reference?.trim() || `PAY-${p.id}`,
+          debit: 0,
+          credit: contract,
+        }
+      );
+    }
+
+    if (paid > 0) {
+      const colDate = resolvePaymentEffectiveDate(p);
+      const parsed = parsePaymentMethod(p.method);
+      const channelDesc = parsed.bankName
+        ? `${parsed.method} (${parsed.bankName})`
+        : parsed.method || 'Cash';
+      const entryId = `PAY-COL-${p.id}`;
+      lines.push(
+        {
+          entryId,
+          date: colDate,
+          sortBucket: 2,
+          sortId: p.id,
+          lineOrder: 1,
+          sourceType: 'payment_collection',
+          sourceLabel: 'Client Receipt',
+          accountCode: '1010',
+          accountName: getAccountName('1010'),
+          description: `Payment received via ${channelDesc} — ${projectLabel}`,
+          counterparty: customerLabel,
+          reference: p.reference?.trim() || parsed.method || `PAY-${p.id}`,
+          debit: paid,
+          credit: 0,
+        },
+        {
+          entryId,
+          date: colDate,
+          sortBucket: 2,
+          sortId: p.id,
+          lineOrder: 2,
+          sourceType: 'payment_collection',
+          sourceLabel: 'Client Receipt',
+          accountCode: '1200',
+          accountName: getAccountName('1200'),
+          description: `Receivable settled — ${projectLabel}`,
+          counterparty: customerLabel,
+          reference: p.reference?.trim() || parsed.method || `PAY-${p.id}`,
+          debit: 0,
+          credit: paid,
+        }
+      );
+    }
+  }
+
+  for (const exp of expenses) {
+    const amt = roundMoney(Math.max(0, Number(exp.amount) || 0));
+    if (amt <= 0) continue;
+    const expDate = (exp.expenseDate || exp.createdAt || '').trim().slice(0, 10);
+    const isCogs = exp.category === 'cogs';
+    const debitAccount: AccountCode = isCogs ? '5000' : '3100';
+    const sourceType: GeneralLedgerRow['sourceType'] = isCogs
+      ? 'expense_cogs'
+      : 'expense_drawings';
+    const sourceLabel = isCogs ? 'Direct Cost' : "Owner's Draw";
+    const counterparty =
+      exp.vendorOrRecipient?.trim() || (isCogs ? 'Vendor' : 'Owner');
+    const entryId = `EXP-${exp.id}`;
+    const refText = exp.projectRef?.trim() || `EXP-${exp.id}`;
+
+    lines.push(
+      {
+        entryId,
+        date: expDate,
+        sortBucket: 3,
+        sortId: exp.id,
+        lineOrder: 1,
+        sourceType,
+        sourceLabel,
+        accountCode: debitAccount,
+        accountName: getAccountName(debitAccount),
+        description: exp.title || sourceLabel,
+        counterparty,
+        reference: refText,
+        debit: amt,
+        credit: 0,
+      },
+      {
+        entryId,
+        date: expDate,
+        sortBucket: 3,
+        sortId: exp.id,
+        lineOrder: 2,
+        sourceType,
+        sourceLabel,
+        accountCode: '1010',
+        accountName: getAccountName('1010'),
+        description: `Cash paid for ${exp.title || sourceLabel}`,
+        counterparty,
+        reference: refText,
+        debit: 0,
+        credit: amt,
+      }
+    );
+  }
+
+  lines.sort(
+    (a, b) =>
+      a.date.localeCompare(b.date) ||
+      a.sortBucket - b.sortBucket ||
+      a.sortId - b.sortId ||
+      a.lineOrder - b.lineOrder
+  );
+
+  return lines;
+}
+
+export function buildGeneralLedgerReport(
+  snapshot: Pick<AgencySnapshot, 'payments' | 'expenses'>,
+  bounds: Pick<DateRangeBounds, 'startDate' | 'endDate'>,
+  accountFilter: 'all' | AccountCode = 'all'
+): GeneralLedgerReportData {
+  const allLines = buildAllJournalLines(snapshot.payments, snapshot.expenses);
+  const selectedAccount =
+    accountFilter === 'all' ? null : ACCOUNT_MAP.get(accountFilter) ?? null;
+
+  let openingSigned = 0;
+  if (selectedAccount && bounds.startDate) {
+    for (const line of allLines) {
+      if (line.accountCode !== selectedAccount.code) continue;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(line.date) && line.date < bounds.startDate) {
+        openingSigned += line.debit - line.credit;
+      }
+    }
+  }
+
+  const openingBalance = selectedAccount
+    ? roundMoney(
+        selectedAccount.normalSide === 'debit' ? openingSigned : -openingSigned
+      )
+    : 0;
+
+  let running = openingBalance;
+  let totalDebits = 0;
+  let totalCredits = 0;
+  const rows: GeneralLedgerRow[] = [];
+
+  for (const line of allLines) {
+    if (selectedAccount && line.accountCode !== selectedAccount.code) continue;
+    if (!isIsoDateWithinBounds(line.date, bounds)) continue;
+
+    totalDebits += line.debit;
+    totalCredits += line.credit;
+
+    let rowRunning: number | null = null;
+    if (selectedAccount) {
+      const delta =
+        selectedAccount.normalSide === 'debit'
+          ? line.debit - line.credit
+          : line.credit - line.debit;
+      running = roundMoney(running + delta);
+      rowRunning = running;
+    }
+
+    rows.push({
+      entryId: line.entryId,
+      date: line.date || '—',
+      sourceType: line.sourceType,
+      sourceLabel: line.sourceLabel,
+      accountCode: line.accountCode,
+      accountName: line.accountName,
+      description: line.description,
+      counterparty: line.counterparty,
+      reference: line.reference,
+      debit: line.debit,
+      credit: line.credit,
+      runningBalance: rowRunning,
+    });
+  }
+
+  const roundedDebits = roundMoney(totalDebits);
+  const roundedCredits = roundMoney(totalCredits);
+
+  return {
+    accountFilter,
+    selectedAccount,
+    openingBalance,
+    closingBalance: selectedAccount ? roundMoney(running) : 0,
+    totalDebits: roundedDebits,
+    totalCredits: roundedCredits,
+    isBalanced: Math.abs(roundedDebits - roundedCredits) < 0.005,
+    entryCount: rows.length,
+    rows,
+  };
+}
+
+export function buildTrialBalanceReport(
+  snapshot: Pick<AgencySnapshot, 'payments' | 'expenses' | 'bankBalances'>,
+  bounds: Pick<DateRangeBounds, 'startDate' | 'endDate'>
+): TrialBalanceReportData {
+  const allLines = buildAllJournalLines(snapshot.payments, snapshot.expenses);
+  const accumulators = new Map<
+    AccountCode,
+    { openingSigned: number; periodDebits: number; periodCredits: number }
+  >();
+
+  for (const acc of CHART_OF_ACCOUNTS) {
+    accumulators.set(acc.code, {
+      openingSigned: 0,
+      periodDebits: 0,
+      periodCredits: 0,
+    });
+  }
+
+  for (const line of allLines) {
+    const stats = accumulators.get(line.accountCode);
+    if (!stats) continue;
+
+    if (
+      bounds.startDate &&
+      /^\d{4}-\d{2}-\d{2}$/.test(line.date) &&
+      line.date < bounds.startDate
+    ) {
+      stats.openingSigned += line.debit - line.credit;
+    } else if (isIsoDateWithinBounds(line.date, bounds)) {
+      stats.periodDebits += line.debit;
+      stats.periodCredits += line.credit;
+    }
+  }
+
+  let totalOpeningDebits = 0;
+  let totalOpeningCredits = 0;
+  let totalPeriodDebits = 0;
+  let totalPeriodCredits = 0;
+  let totalEndingDebits = 0;
+  let totalEndingCredits = 0;
+
+  const rows: TrialBalanceRow[] = CHART_OF_ACCOUNTS.map((acc) => {
+    const stats = accumulators.get(acc.code)!;
+    const openingSigned = roundMoney(stats.openingSigned);
+    const periodDebits = roundMoney(stats.periodDebits);
+    const periodCredits = roundMoney(stats.periodCredits);
+    const endingSigned = roundMoney(openingSigned + periodDebits - periodCredits);
+
+    const openingDebit = openingSigned > 0 ? openingSigned : 0;
+    const openingCredit = openingSigned < 0 ? roundMoney(Math.abs(openingSigned)) : 0;
+    const endingDebit = endingSigned > 0 ? endingSigned : 0;
+    const endingCredit = endingSigned < 0 ? roundMoney(Math.abs(endingSigned)) : 0;
+
+    totalOpeningDebits += openingDebit;
+    totalOpeningCredits += openingCredit;
+    totalPeriodDebits += periodDebits;
+    totalPeriodCredits += periodCredits;
+    totalEndingDebits += endingDebit;
+    totalEndingCredits += endingCredit;
+
+    return {
+      code: acc.code,
+      name: acc.name,
+      category: acc.category,
+      normalSide: acc.normalSide,
+      openingDebit,
+      openingCredit,
+      periodDebits,
+      periodCredits,
+      endingDebit,
+      endingCredit,
+      netSignedEnding: endingSigned,
+    };
+  });
+
+  const roundedOpeningDr = roundMoney(totalOpeningDebits);
+  const roundedOpeningCr = roundMoney(totalOpeningCredits);
+  const roundedPeriodDr = roundMoney(totalPeriodDebits);
+  const roundedPeriodCr = roundMoney(totalPeriodCredits);
+  const roundedEndingDr = roundMoney(totalEndingDebits);
+  const roundedEndingCr = roundMoney(totalEndingCredits);
+
+  const bankSummary = buildBankBalancesSummary(
+    snapshot.bankBalances || [],
+    snapshot.payments,
+    snapshot.expenses
+  );
+
+  return {
+    rows,
+    totalOpeningDebits: roundedOpeningDr,
+    totalOpeningCredits: roundedOpeningCr,
+    totalPeriodDebits: roundedPeriodDr,
+    totalPeriodCredits: roundedPeriodCr,
+    totalEndingDebits: roundedEndingDr,
+    totalEndingCredits: roundedEndingCr,
+    isPeriodBalanced: Math.abs(roundedPeriodDr - roundedPeriodCr) < 0.005,
+    isEndingBalanced: Math.abs(roundedEndingDr - roundedEndingCr) < 0.005,
+    bookCashBalance: bankSummary.bookCashBalance,
+    recordedBankTotal: bankSummary.totalRecordedBalance,
+    reconciliationVariance: bankSummary.reconciliationVariance,
+  };
+}
+
+export function buildBankBalancesSummary(
+  bankBalances: BankBalance[],
+  payments: Payment[],
+  expenses: Expense[]
+): BankBalancesSummary {
+  let bankSubtotal = 0;
+  let mobileMoneySubtotal = 0;
+  let cashSubtotal = 0;
+  let latestAsOfDate = '';
+
+  const sortedAccounts = [...bankBalances].sort(
+    (a, b) =>
+      b.balance - a.balance || a.accountName.localeCompare(b.accountName)
+  );
+
+  for (const acc of sortedAccounts) {
+    const bal = roundMoney(Math.max(0, Number(acc.balance) || 0));
+    const type: BankAccountType = acc.accountType || 'bank';
+    if (type === 'bank') bankSubtotal += bal;
+    else if (type === 'mobile_money') mobileMoneySubtotal += bal;
+    else cashSubtotal += bal;
+
+    if (acc.asOfDate && (!latestAsOfDate || acc.asOfDate > latestAsOfDate)) {
+      latestAsOfDate = acc.asOfDate;
+    }
+  }
+
+  const totalRecordedBalance = roundMoney(
+    bankSubtotal + mobileMoneySubtotal + cashSubtotal
+  );
+
+  let collectedTotal = 0;
+  for (const p of payments) {
+    collectedTotal += Math.max(0, Number(p.paidAmount) || 0);
+  }
+  let expenseTotal = 0;
+  for (const e of expenses) {
+    expenseTotal += Math.max(0, Number(e.amount) || 0);
+  }
+  const bookCashBalance = roundMoney(collectedTotal - expenseTotal);
+  const reconciliationVariance = roundMoney(
+    totalRecordedBalance - bookCashBalance
+  );
+
+  return {
+    accountCount: sortedAccounts.length,
+    totalRecordedBalance,
+    bankSubtotal: roundMoney(bankSubtotal),
+    mobileMoneySubtotal: roundMoney(mobileMoneySubtotal),
+    cashSubtotal: roundMoney(cashSubtotal),
+    bookCashBalance,
+    reconciliationVariance,
+    latestAsOfDate,
+    accounts: sortedAccounts,
+  };
+}
+
+export { getBankAccountTypeLabel };
+
 export function escapeCsvCell(value: string | number | boolean | null | undefined): string {
   if (value === null || value === undefined) return '';
   if (typeof value === 'number') {
@@ -1062,6 +1613,142 @@ export function buildReportCsv(
     ]);
     return {
       filename: `nexgrid-domain-renewals-${dateStamp}.csv`,
+      csvContent: serializeCsvRows(headers, rows),
+    };
+  }
+
+  if (tab === 'general_ledger') {
+    const gl = buildGeneralLedgerReport(snapshot, bounds, 'all');
+    const headers = [
+      'Date',
+      'Entry ID',
+      'Account Code',
+      'Account Name',
+      'Type',
+      'Description',
+      'Counterparty',
+      'Reference',
+      'Debit (ETB)',
+      'Credit (ETB)',
+    ];
+    const rows: Array<Array<string | number>> = gl.rows.map((r) => [
+      r.date,
+      r.entryId,
+      r.accountCode,
+      r.accountName,
+      r.sourceLabel,
+      r.description,
+      r.counterparty,
+      r.reference,
+      r.debit,
+      r.credit,
+    ]);
+    rows.push([
+      '',
+      '',
+      '',
+      `TOTAL (${bounds.label})`,
+      '',
+      '',
+      '',
+      gl.isBalanced ? 'Balanced' : 'Unbalanced',
+      gl.totalDebits,
+      gl.totalCredits,
+    ]);
+    return {
+      filename: `nexgrid-general-ledger-${dateStamp}.csv`,
+      csvContent: serializeCsvRows(headers, rows),
+    };
+  }
+
+  if (tab === 'trial_balance') {
+    const tb = buildTrialBalanceReport(snapshot, bounds);
+    const headers = [
+      'Account Code',
+      'Account Name',
+      'Category',
+      'Opening Debit (ETB)',
+      'Opening Credit (ETB)',
+      'Period Debits (ETB)',
+      'Period Credits (ETB)',
+      'Ending Debit (ETB)',
+      'Ending Credit (ETB)',
+    ];
+    const rows: Array<Array<string | number>> = tb.rows.map((r) => [
+      r.code,
+      r.name,
+      r.category.toUpperCase(),
+      r.openingDebit,
+      r.openingCredit,
+      r.periodDebits,
+      r.periodCredits,
+      r.endingDebit,
+      r.endingCredit,
+    ]);
+    rows.push([
+      '',
+      `TOTAL (${bounds.label})`,
+      tb.isEndingBalanced ? 'BALANCED' : 'OUT OF BALANCE',
+      tb.totalOpeningDebits,
+      tb.totalOpeningCredits,
+      tb.totalPeriodDebits,
+      tb.totalPeriodCredits,
+      tb.totalEndingDebits,
+      tb.totalEndingCredits,
+    ]);
+    return {
+      filename: `nexgrid-trial-balance-${dateStamp}.csv`,
+      csvContent: serializeCsvRows(headers, rows),
+    };
+  }
+
+  if (tab === 'bank_balances') {
+    const bankSummary = buildBankBalancesSummary(
+      snapshot.bankBalances || [],
+      snapshot.payments,
+      snapshot.expenses
+    );
+    const headers = [
+      'Account Name',
+      'Bank / Provider',
+      'Account Holder',
+      'Type',
+      'Account / Wallet #',
+      'Branch / Wallet Tier',
+      'SWIFT / Shortcode',
+      'Status',
+      'As-Of Date',
+      'Recorded Balance (ETB)',
+      'Notes',
+    ];
+    const rows: Array<Array<string | number>> = bankSummary.accounts.map((acc) => [
+      acc.accountName,
+      acc.bankName,
+      acc.accountHolder || '',
+      getBankAccountTypeLabel(acc.accountType),
+      acc.accountNumber,
+      acc.branchName || '',
+      acc.swiftOrShortcode || '',
+      acc.status === 'inactive' ? 'Inactive' : 'Active',
+      acc.asOfDate,
+      acc.balance,
+      acc.notes,
+    ]);
+    rows.push([
+      'TOTAL RECORDED BANK & CASH',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      bankSummary.latestAsOfDate || dateStamp,
+      bankSummary.totalRecordedBalance,
+      `Book Cash (1010): ${bankSummary.bookCashBalance} | Variance: ${bankSummary.reconciliationVariance}`,
+    ]);
+    return {
+      filename: `nexgrid-bank-balances-${dateStamp}.csv`,
       csvContent: serializeCsvRows(headers, rows),
     };
   }

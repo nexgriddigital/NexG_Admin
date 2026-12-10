@@ -368,6 +368,39 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["enabled", "relayUrl", "providerLabel", "createdAt", "updatedAt"]
+    },
+    "BankBalance": {
+      "title": "BankBalance",
+      "description": "Recorded agency bank, digital wallet (Telebirr, CBE Birr), or cash balance with full account details.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "accountName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "bankName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "accountNumber": { "type": "string", "maxLength": 80 },
+        "accountHolder": { "type": "string", "maxLength": 160 },
+        "branchName": { "type": "string", "maxLength": 160 },
+        "swiftOrShortcode": { "type": "string", "maxLength": 60 },
+        "accountType": { "type": "string", "enum": ["bank", "mobile_money", "cash"] },
+        "balance": { "type": "number" },
+        "asOfDate": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "accountName",
+        "bankName",
+        "accountNumber",
+        "accountType",
+        "balance",
+        "asOfDate",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -418,6 +451,10 @@
     "/meta/smsConfig": {
       "schema": { "$ref": "#/entities/MetaSmsConfig" },
       "description": "Team-readable, Master-writable non-secret SMS relay configuration."
+    },
+    "/bankBalances/{bankBalanceId}": {
+      "schema": { "$ref": "#/entities/BankBalance" },
+      "description": "Recorded agency bank, mobile money, and cash balances for reconciliation."
     }
   }
 }

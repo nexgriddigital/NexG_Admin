@@ -1,37 +1,63 @@
 import React, { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import {
+  AlertCircle,
   BarChart3,
+  BookOpen,
+  CheckCircle2,
   Download,
   FileSpreadsheet,
   Globe,
+  Landmark,
   MessageSquare,
+  Pencil,
+  Plus,
   Printer,
+  Scale,
   Search,
+  Trash2,
   Users,
 } from 'lucide-react';
 import type {
   AgencySnapshot,
   AppUser,
+  BankAccountType,
+  BankBalance,
   DomainRecord,
   Payment,
 } from '../types';
+import {
+  createBankBalance,
+  deleteBankBalance,
+  updateBankBalance,
+} from '../api/client';
 import type { AdminTab } from './OverviewView';
+import { Modal } from './Modal';
 import {
   calculateDomainDaysRemaining,
+  DIGITAL_WALLET_PRESETS,
+  ETHIOPIAN_BANK_PRESETS,
   formatMoney,
+  getBankAccountTypeLabel,
   getDomainExpiryStatus,
   getDomainStatusLabel,
+  validateBankBalanceInput,
+  type BankInstitutionPreset,
 } from '../utils/nexgridLogic';
 import {
+  CHART_OF_ACCOUNTS,
+  buildBankBalancesSummary,
   buildClientRevenueReport,
   buildDomainPortfolioReport,
   buildFinancialReport,
+  buildGeneralLedgerReport,
   buildOperationsReport,
   buildReceivablesAgingReport,
   buildReportCsv,
+  buildTrialBalanceReport,
   filterSnapshotByPeriod,
   resolveReportDateRange,
+  type AccountCode,
   type ReportPeriodPreset,
   type ReportTabId,
 } from '../utils/reportsLogic';
@@ -39,6 +65,7 @@ import {
 interface ReportsViewProps {
   snapshot: AgencySnapshot;
   currentUser: AppUser;
+  onSnapshotChange: (next: AgencySnapshot) => void;
   onNavigate: (tab: AdminTab) => void;
   onQuickSmsFromDomain: (domain: DomainRecord) => void;
   onQuickSmsFromPayment: (
@@ -56,6 +83,21 @@ const REPORT_TABS: Array<{
     id: 'financial',
     label: 'Financial P&L',
     subtitle: 'Revenue, direct CoGS, net profit, owner drawings & monthly cash flow',
+  },
+  {
+    id: 'general_ledger',
+    label: 'General Ledger',
+    subtitle: 'Double-entry journal postings across cash, receivables, revenue, CoGS & drawings',
+  },
+  {
+    id: 'trial_balance',
+    label: 'Trial Balance',
+    subtitle: 'Opening, period & closing account balances verifying total debits equal total credits',
+  },
+  {
+    id: 'bank_balances',
+    label: 'Bank Balances',
+    subtitle: 'Recorded bank, mobile money & cash account balances reconciled against book cash',
   },
   {
     id: 'receivables',
@@ -91,6 +133,7 @@ const PERIOD_PRESETS: Array<{ id: ReportPeriodPreset; label: string }> = [
 export function ReportsView({
   snapshot,
   currentUser,
+  onSnapshotChange,
   onNavigate,
   onQuickSmsFromDomain,
   onQuickSmsFromPayment,
@@ -109,6 +152,32 @@ export function ReportsView({
   const [clientSearch, setClientSearch] = useState('');
   const [exportMessage, setExportMessage] = useState<string | null>(null);
 
+  // General Ledger filter states
+  const [glAccountFilter, setGlAccountFilter] = useState<'all' | AccountCode>('all');
+  const [glSearch, setGlSearch] = useState('');
+
+  // Bank Balance recording modal & delete state
+  const [bankModalOpen, setBankModalOpen] = useState(false);
+  const [editingBank, setEditingBank] = useState<BankBalance | null>(null);
+  const [bankSaving, setBankSaving] = useState(false);
+  const [bankFormError, setBankFormError] = useState<string | null>(null);
+  const [bankActionError, setBankActionError] = useState<string | null>(null);
+  const [confirmDeleteBankId, setConfirmDeleteBankId] = useState<number | null>(null);
+  const [deletingBankId, setDeletingBankId] = useState<number | null>(null);
+  const [bankForm, setBankForm] = useState({
+    accountName: '',
+    bankName: '',
+    accountNumber: '',
+    accountHolder: '',
+    branchName: '',
+    swiftOrShortcode: '',
+    accountType: 'bank' as BankAccountType,
+    balance: '',
+    asOfDate: new Date().toISOString().slice(0, 10),
+    status: 'active' as 'active' | 'inactive',
+    notes: '',
+  });
+
   const bounds = useMemo(
     () => resolveReportDateRange(periodPreset, customStart, customEnd),
     [periodPreset, customStart, customEnd]
@@ -122,6 +191,40 @@ export function ReportsView({
   const financialReport = useMemo(
     () => buildFinancialReport(filtered.payments, filtered.expenses),
     [filtered.payments, filtered.expenses]
+  );
+
+  const generalLedgerReport = useMemo(
+    () => buildGeneralLedgerReport(snapshot, bounds, glAccountFilter),
+    [snapshot, bounds, glAccountFilter]
+  );
+
+  const filteredGlRows = useMemo(() => {
+    const q = glSearch.trim().toLowerCase();
+    if (!q) return generalLedgerReport.rows;
+    return generalLedgerReport.rows.filter(
+      (r) =>
+        r.entryId.toLowerCase().includes(q) ||
+        r.description.toLowerCase().includes(q) ||
+        r.counterparty.toLowerCase().includes(q) ||
+        r.reference.toLowerCase().includes(q) ||
+        r.accountName.toLowerCase().includes(q) ||
+        r.accountCode.includes(q)
+    );
+  }, [generalLedgerReport.rows, glSearch]);
+
+  const trialBalanceReport = useMemo(
+    () => buildTrialBalanceReport(snapshot, bounds),
+    [snapshot, bounds]
+  );
+
+  const bankBalancesSummary = useMemo(
+    () =>
+      buildBankBalancesSummary(
+        snapshot.bankBalances || [],
+        snapshot.payments,
+        snapshot.expenses
+      ),
+    [snapshot.bankBalances, snapshot.payments, snapshot.expenses]
   );
 
   const receivablesReport = useMemo(
@@ -171,7 +274,119 @@ export function ReportsView({
   const activeTabMeta =
     REPORT_TABS.find((t) => t.id === activeReport) ?? REPORT_TABS[0];
   const isPointInTimeReport =
-    activeReport === 'receivables' || activeReport === 'domains';
+    activeReport === 'receivables' ||
+    activeReport === 'domains' ||
+    activeReport === 'bank_balances';
+
+  function openAddBankModal(defaultType: BankAccountType = 'bank') {
+    setEditingBank(null);
+    setBankForm({
+      accountName: '',
+      bankName: '',
+      accountNumber: '',
+      accountHolder: 'Nexgrid Digital Solutions',
+      branchName: '',
+      swiftOrShortcode: '',
+      accountType: defaultType,
+      balance: '',
+      asOfDate: new Date().toISOString().slice(0, 10),
+      status: 'active',
+      notes: '',
+    });
+    setBankFormError(null);
+    setBankActionError(null);
+    setBankModalOpen(true);
+  }
+
+  function openEditBankModal(acc: BankBalance) {
+    setEditingBank(acc);
+    setBankForm({
+      accountName: acc.accountName,
+      bankName: acc.bankName,
+      accountNumber: acc.accountNumber,
+      accountHolder: acc.accountHolder || '',
+      branchName: acc.branchName || '',
+      swiftOrShortcode: acc.swiftOrShortcode || '',
+      accountType: acc.accountType,
+      balance: String(acc.balance),
+      asOfDate: acc.asOfDate,
+      status: acc.status === 'inactive' ? 'inactive' : 'active',
+      notes: acc.notes,
+    });
+    setBankFormError(null);
+    setBankActionError(null);
+    setBankModalOpen(true);
+  }
+
+  function applyBankPreset(preset: BankInstitutionPreset) {
+    const suggestedLabel =
+      preset.accountType === 'mobile_money'
+        ? `${preset.label} Wallet`
+        : `${preset.label} Operating Account`;
+    setBankForm((prev) => ({
+      ...prev,
+      accountType: preset.accountType,
+      bankName: preset.bankName,
+      swiftOrShortcode: preset.swiftOrShortcode,
+      branchName: preset.defaultBranch,
+      accountName: prev.accountName.trim() ? prev.accountName : suggestedLabel,
+    }));
+  }
+
+  async function handleSaveBankBalance(e: React.FormEvent) {
+    e.preventDefault();
+    const payload = {
+      accountName: bankForm.accountName.trim(),
+      bankName: bankForm.bankName.trim(),
+      accountNumber: bankForm.accountNumber.trim(),
+      accountHolder: bankForm.accountHolder.trim(),
+      branchName: bankForm.branchName.trim(),
+      swiftOrShortcode: bankForm.swiftOrShortcode.trim(),
+      accountType: bankForm.accountType,
+      balance: Number(bankForm.balance),
+      asOfDate: bankForm.asOfDate.trim(),
+      status: bankForm.status,
+      notes: bankForm.notes.trim(),
+    };
+
+    const validationError = validateBankBalanceInput(payload);
+    if (validationError) {
+      setBankFormError(validationError);
+      return;
+    }
+
+    setBankSaving(true);
+    setBankFormError(null);
+    try {
+      const next = editingBank
+        ? await updateBankBalance(editingBank.id, payload)
+        : await createBankBalance(payload);
+      onSnapshotChange(next);
+      setBankModalOpen(false);
+    } catch (err) {
+      setBankFormError(
+        err instanceof Error ? err.message : 'Unable to save bank balance.'
+      );
+    } finally {
+      setBankSaving(false);
+    }
+  }
+
+  async function handleDeleteBankBalance(id: number) {
+    setDeletingBankId(id);
+    setBankActionError(null);
+    try {
+      const next = await deleteBankBalance(id);
+      onSnapshotChange(next);
+      setConfirmDeleteBankId(null);
+    } catch (err) {
+      setBankActionError(
+        err instanceof Error ? err.message : 'Unable to delete bank balance.'
+      );
+    } finally {
+      setDeletingBankId(null);
+    }
+  }
 
   function handleExportCsv() {
     const { filename, csvContent } = buildReportCsv(
@@ -1500,7 +1715,1127 @@ export function ReportsView({
             </div>
           </motion.div>
         )}
+
+        {/* 6. GENERAL LEDGER REPORT */}
+        {activeReport === 'general_ledger' && (
+          <motion.div
+            key="report-general-ledger"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.16 }}
+            className="space-y-6"
+          >
+            {/* 4-Column GL KPI Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="text-xs font-medium text-slate-500">
+                  Journal Line Postings
+                </p>
+                <p className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
+                  {filteredGlRows.length}
+                </p>
+                <p className="mt-1.5 text-xs text-slate-500">
+                  {generalLedgerReport.selectedAccount
+                    ? `${generalLedgerReport.selectedAccount.code} · ${generalLedgerReport.selectedAccount.name}`
+                    : 'Across all 5 ledger accounts'}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="text-xs font-medium text-slate-500">
+                  Period Total Debits
+                </p>
+                <p className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
+                  {formatMoney(generalLedgerReport.totalDebits)}
+                </p>
+                <p className="mt-1.5 text-xs text-slate-500">
+                  {bounds.label}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="text-xs font-medium text-slate-500">
+                  Period Total Credits
+                </p>
+                <p className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
+                  {formatMoney(generalLedgerReport.totalCredits)}
+                </p>
+                <p className="mt-1.5 text-xs text-slate-500">
+                  {bounds.label}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="text-xs font-medium text-slate-500">
+                  {generalLedgerReport.selectedAccount
+                    ? 'Account Closing Balance'
+                    : 'Double-Entry Check'}
+                </p>
+                {generalLedgerReport.selectedAccount ? (
+                  <>
+                    <p className="mt-2 text-2xl font-bold text-blue-700 font-mono tabular-nums">
+                      {formatMoney(generalLedgerReport.closingBalance)}
+                    </p>
+                    <p className="mt-1.5 text-xs text-slate-500 font-mono tabular-nums">
+                      Opening: {formatMoney(generalLedgerReport.openingBalance)}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p
+                      className={`mt-2 text-2xl font-bold inline-flex items-center gap-2 ${
+                        generalLedgerReport.isBalanced
+                          ? 'text-emerald-700'
+                          : 'text-red-700'
+                      }`}
+                    >
+                      {generalLedgerReport.isBalanced ? (
+                        <CheckCircle2 className="h-5 w-5" />
+                      ) : (
+                        <AlertCircle className="h-5 w-5" />
+                      )}
+                      <span>
+                        {generalLedgerReport.isBalanced
+                          ? 'Balanced'
+                          : 'Out of Balance'}
+                      </span>
+                    </p>
+                    <p className="mt-1.5 text-xs text-slate-500">
+                      Every transaction emits Dr = Cr
+                    </p>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+              <div className="border-b border-slate-200 px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-semibold text-slate-900">
+                    Double-Entry General Ledger
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Filter by Chart of Accounts code to inspect an individual
+                    account&apos;s running balance
+                  </p>
+                </div>
+
+                <div className="no-print flex flex-wrap items-center gap-2.5">
+                  <select
+                    aria-label="Filter general ledger by account"
+                    value={glAccountFilter}
+                    onChange={(e) =>
+                      setGlAccountFilter(e.target.value as 'all' | AccountCode)
+                    }
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-blue-700 focus:outline-none"
+                  >
+                    <option value="all">All Accounts (Balanced Journal)</option>
+                    {CHART_OF_ACCOUNTS.map((acc) => (
+                      <option key={acc.code} value={acc.code}>
+                        {acc.code} — {acc.name}
+                      </option>
+                    ))}
+                  </select>
+
+                  <div className="relative min-w-[210px]">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                    <input
+                      type="search"
+                      value={glSearch}
+                      onChange={(e) => setGlSearch(e.target.value)}
+                      placeholder="Search entry, client, ref..."
+                      aria-label="Search general ledger postings"
+                      className="w-full rounded-lg border border-slate-300 bg-white pl-8 pr-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {generalLedgerReport.selectedAccount && (
+                <div className="border-b border-slate-200 bg-slate-50/70 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="font-medium text-slate-700">
+                    <span className="font-mono font-bold text-slate-900">
+                      {generalLedgerReport.selectedAccount.code}
+                    </span>{' '}
+                    · {generalLedgerReport.selectedAccount.name}{' '}
+                    <span className="text-slate-400">
+                      (Normal {generalLedgerReport.selectedAccount.normalSide})
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4 font-mono tabular-nums">
+                    <span className="text-slate-600">
+                      Opening:{' '}
+                      <strong className="text-slate-900">
+                        {formatMoney(generalLedgerReport.openingBalance)}
+                      </strong>
+                    </span>
+                    <span className="text-slate-600">
+                      Closing:{' '}
+                      <strong className="text-blue-700">
+                        {formatMoney(generalLedgerReport.closingBalance)}
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {filteredGlRows.length === 0 ? (
+                <div className="p-10 text-center">
+                  <BookOpen className="mx-auto h-8 w-8 text-slate-300" />
+                  <p className="mt-2 text-sm font-semibold text-slate-900">
+                    No ledger postings found
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Adjust your search, account filter, or reporting period.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
+                      <tr>
+                        <th className="px-5 py-3">Date</th>
+                        <th className="px-4 py-3">Entry ID</th>
+                        <th className="px-4 py-3">Account</th>
+                        <th className="px-4 py-3">Type</th>
+                        <th className="px-4 py-3">Description &amp; Party</th>
+                        <th className="px-4 py-3 text-right">Debit</th>
+                        <th className="px-4 py-3 text-right">Credit</th>
+                        {generalLedgerReport.selectedAccount && (
+                          <th className="px-5 py-3 text-right">Balance</th>
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredGlRows.map((row, idx) => (
+                        <tr
+                          key={`${row.entryId}-${row.accountCode}-${idx}`}
+                          className="hover:bg-slate-50/70 transition-colors"
+                        >
+                          <td className="px-5 py-3 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
+                            {row.date}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs text-slate-500 whitespace-nowrap">
+                            {row.entryId}
+                          </td>
+                          <td className="px-4 py-3 text-xs whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => setGlAccountFilter(row.accountCode)}
+                              className="text-left hover:text-blue-700 transition-colors"
+                              title="Filter ledger to this account"
+                            >
+                              <span className="font-mono font-semibold text-slate-900">
+                                {row.accountCode}
+                              </span>{' '}
+                              <span className="text-slate-600">
+                                {row.accountName}
+                              </span>
+                            </button>
+                          </td>
+                          <td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">
+                            {row.sourceLabel}
+                          </td>
+                          <td className="px-4 py-3 text-xs">
+                            <div className="font-medium text-slate-900">
+                              {row.description}
+                            </div>
+                            <div className="text-slate-500">
+                              {row.counterparty}
+                              {row.reference ? (
+                                <>
+                                  {' '}
+                                  <span aria-hidden="true">·</span> Ref:{' '}
+                                  <span className="font-mono">
+                                    {row.reference}
+                                  </span>
+                                </>
+                              ) : null}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono text-xs font-medium text-slate-900 tabular-nums whitespace-nowrap">
+                            {row.debit > 0 ? formatMoney(row.debit) : '—'}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono text-xs font-medium text-slate-900 tabular-nums whitespace-nowrap">
+                            {row.credit > 0 ? formatMoney(row.credit) : '—'}
+                          </td>
+                          {generalLedgerReport.selectedAccount && (
+                            <td className="px-5 py-3 text-right font-mono text-xs font-semibold text-blue-700 tabular-nums whitespace-nowrap">
+                              {row.runningBalance !== null
+                                ? formatMoney(row.runningBalance)
+                                : '—'}
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold text-slate-900">
+                      <tr>
+                        <td className="px-5 py-3" colSpan={5}>
+                          Total ({filteredGlRows.length} lines)
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatMoney(
+                            filteredGlRows.reduce((sum, r) => sum + r.debit, 0)
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatMoney(
+                            filteredGlRows.reduce((sum, r) => sum + r.credit, 0)
+                          )}
+                        </td>
+                        {generalLedgerReport.selectedAccount && (
+                          <td className="px-5 py-3 text-right font-mono text-blue-700 tabular-nums whitespace-nowrap">
+                            {formatMoney(generalLedgerReport.closingBalance)}
+                          </td>
+                        )}
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              )}
+            </section>
+          </motion.div>
+        )}
+
+        {/* 7. TRIAL BALANCE REPORT */}
+        {activeReport === 'trial_balance' && (
+          <motion.div
+            key="report-trial-balance"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.16 }}
+            className="space-y-6"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="text-xs font-medium text-slate-500">
+                  Total Ending Debits
+                </p>
+                <p className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
+                  {formatMoney(trialBalanceReport.totalEndingDebits)}
+                </p>
+                <p className="mt-1.5 text-xs text-slate-500 font-mono tabular-nums">
+                  Period Dr: {formatMoney(trialBalanceReport.totalPeriodDebits)}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="text-xs font-medium text-slate-500">
+                  Total Ending Credits
+                </p>
+                <p className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
+                  {formatMoney(trialBalanceReport.totalEndingCredits)}
+                </p>
+                <p className="mt-1.5 text-xs text-slate-500 font-mono tabular-nums">
+                  Period Cr:{' '}
+                  {formatMoney(trialBalanceReport.totalPeriodCredits)}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="text-xs font-medium text-slate-500">
+                  Trial Balance Verification
+                </p>
+                <p
+                  className={`mt-2 text-2xl font-bold inline-flex items-center gap-2 ${
+                    trialBalanceReport.isEndingBalanced &&
+                    trialBalanceReport.isPeriodBalanced
+                      ? 'text-emerald-700'
+                      : 'text-red-700'
+                  }`}
+                >
+                  {trialBalanceReport.isEndingBalanced &&
+                  trialBalanceReport.isPeriodBalanced ? (
+                    <CheckCircle2 className="h-5 w-5" />
+                  ) : (
+                    <AlertCircle className="h-5 w-5" />
+                  )}
+                  <span>
+                    {trialBalanceReport.isEndingBalanced
+                      ? 'Balanced'
+                      : 'Variance'}
+                  </span>
+                </p>
+                <p className="mt-1.5 text-xs text-slate-500">
+                  Opening, period &amp; ending Dr = Cr
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="text-xs font-medium text-slate-500">
+                  Recorded Bank &amp; Cash
+                </p>
+                <p className="mt-2 text-2xl font-bold text-blue-700 font-mono tabular-nums">
+                  {formatMoney(trialBalanceReport.recordedBankTotal)}
+                </p>
+                <p className="mt-1.5 text-xs text-slate-500 font-mono tabular-nums">
+                  Variance vs Book:{' '}
+                  {formatMoney(trialBalanceReport.reconciliationVariance)}
+                </p>
+              </div>
+            </div>
+
+            <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+              <div className="border-b border-slate-200 px-5 py-4 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-semibold text-slate-900">
+                    Trial Balance Schedule
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Click any account row to inspect its General Ledger postings
+                  </p>
+                </div>
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
+                  <Scale className="h-3.5 w-3.5 text-blue-700" />
+                  <span>Period: {bounds.label}</span>
+                </span>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
+                    <tr>
+                      <th className="px-5 py-3">Code</th>
+                      <th className="px-4 py-3">Account Name</th>
+                      <th className="px-4 py-3">Category</th>
+                      <th className="px-4 py-3 text-right">Opening Dr</th>
+                      <th className="px-4 py-3 text-right">Opening Cr</th>
+                      <th className="px-4 py-3 text-right">Period Debits</th>
+                      <th className="px-4 py-3 text-right">Period Credits</th>
+                      <th className="px-4 py-3 text-right">Ending Debit</th>
+                      <th className="px-5 py-3 text-right">Ending Credit</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {trialBalanceReport.rows.map((row) => (
+                      <tr
+                        key={row.code}
+                        onClick={() => {
+                          setGlAccountFilter(row.code);
+                          setActiveReport('general_ledger');
+                        }}
+                        className="hover:bg-blue-50/40 cursor-pointer transition-colors"
+                      >
+                        <td className="px-5 py-3 font-mono text-xs font-semibold text-blue-700 whitespace-nowrap">
+                          {row.code}
+                        </td>
+                        <td className="px-4 py-3 text-xs font-semibold text-slate-900 whitespace-nowrap">
+                          {row.name}
+                        </td>
+                        <td className="px-4 py-3 text-xs uppercase tracking-wider text-slate-500 whitespace-nowrap">
+                          {row.category}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
+                          {row.openingDebit > 0
+                            ? formatMoney(row.openingDebit)
+                            : '—'}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
+                          {row.openingCredit > 0
+                            ? formatMoney(row.openingCredit)
+                            : '—'}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
+                          {row.periodDebits > 0
+                            ? formatMoney(row.periodDebits)
+                            : '—'}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
+                          {row.periodCredits > 0
+                            ? formatMoney(row.periodCredits)
+                            : '—'}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                          {row.endingDebit > 0
+                            ? formatMoney(row.endingDebit)
+                            : '—'}
+                        </td>
+                        <td className="px-5 py-3 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                          {row.endingCredit > 0
+                            ? formatMoney(row.endingCredit)
+                            : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold text-slate-900">
+                    <tr>
+                      <td className="px-5 py-3" colSpan={3}>
+                        TOTALS
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatMoney(trialBalanceReport.totalOpeningDebits)}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatMoney(trialBalanceReport.totalOpeningCredits)}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatMoney(trialBalanceReport.totalPeriodDebits)}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatMoney(trialBalanceReport.totalPeriodCredits)}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono text-emerald-700 tabular-nums whitespace-nowrap">
+                        {formatMoney(trialBalanceReport.totalEndingDebits)}
+                      </td>
+                      <td className="px-5 py-3 text-right font-mono text-emerald-700 tabular-nums whitespace-nowrap">
+                        {formatMoney(trialBalanceReport.totalEndingCredits)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </section>
+
+            {/* Book Cash vs Recorded Bank Reconciliation Strip */}
+            <section className="rounded-xl border border-slate-200 bg-white p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Book Cash vs Recorded Bank Balances Reconciliation
+                </h3>
+                <p className="text-xs text-slate-500">
+                  GL Book Cash (<span className="font-mono">1010</span>):{' '}
+                  <strong className="font-mono text-slate-900">
+                    {formatMoney(trialBalanceReport.bookCashBalance)}
+                  </strong>{' '}
+                  <span aria-hidden="true">·</span> Recorded Bank &amp; Cash:{' '}
+                  <strong className="font-mono text-blue-700">
+                    {formatMoney(trialBalanceReport.recordedBankTotal)}
+                  </strong>{' '}
+                  <span aria-hidden="true">·</span> Variance:{' '}
+                  <strong
+                    className={`font-mono ${
+                      Math.abs(trialBalanceReport.reconciliationVariance) < 0.01
+                        ? 'text-emerald-700'
+                        : 'text-amber-700'
+                    }`}
+                  >
+                    {formatMoney(trialBalanceReport.reconciliationVariance)}
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveReport('bank_balances')}
+                className="no-print inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Landmark className="h-3.5 w-3.5 text-blue-700" />
+                <span>Manage Bank Balances</span>
+              </button>
+            </section>
+          </motion.div>
+        )}
+
+        {/* 8. BANK & CASH BALANCES */}
+        {activeReport === 'bank_balances' && (
+          <motion.div
+            key="report-bank-balances"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.16 }}
+            className="space-y-6"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="text-xs font-medium text-slate-500">
+                  Total Recorded Bank &amp; Cash
+                </p>
+                <p className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
+                  {formatMoney(bankBalancesSummary.totalRecordedBalance)}
+                </p>
+                <p className="mt-1.5 text-xs text-slate-500">
+                  Across {bankBalancesSummary.accountCount} account(s)
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="text-xs font-medium text-slate-500">
+                  Bank Accounts
+                </p>
+                <p className="mt-2 text-2xl font-bold text-blue-700 font-mono tabular-nums">
+                  {formatMoney(bankBalancesSummary.bankSubtotal)}
+                </p>
+                <p className="mt-1.5 text-xs text-slate-500">
+                  Commercial &amp; checking accounts
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="text-xs font-medium text-slate-500">
+                  Mobile Money &amp; Cash
+                </p>
+                <p className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
+                  {formatMoney(
+                    bankBalancesSummary.mobileMoneySubtotal +
+                      bankBalancesSummary.cashSubtotal
+                  )}
+                </p>
+                <p className="mt-1.5 text-xs text-slate-500 font-mono tabular-nums">
+                  Telebirr {formatMoney(bankBalancesSummary.mobileMoneySubtotal)}{' '}
+                  · Cash {formatMoney(bankBalancesSummary.cashSubtotal)}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="text-xs font-medium text-slate-500">
+                  Book Cash Variance
+                </p>
+                <p
+                  className={`mt-2 text-2xl font-bold font-mono tabular-nums ${
+                    Math.abs(bankBalancesSummary.reconciliationVariance) < 0.01
+                      ? 'text-emerald-700'
+                      : 'text-amber-700'
+                  }`}
+                >
+                  {formatMoney(bankBalancesSummary.reconciliationVariance)}
+                </p>
+                <p className="mt-1.5 text-xs text-slate-500 font-mono tabular-nums">
+                  GL Book Cash (1010):{' '}
+                  {formatMoney(bankBalancesSummary.bookCashBalance)}
+                </p>
+              </div>
+            </div>
+
+            {bankActionError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700"
+              >
+                {bankActionError}
+              </div>
+            )}
+
+            <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+              <div className="border-b border-slate-200 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-semibold text-slate-900">
+                    Recorded Bank, Mobile Money &amp; Cash Accounts
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Maintain actual account balances for reconciliation with the
+                    General Ledger &amp; Trial Balance
+                  </p>
+                </div>
+
+                <div className="no-print flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('banking')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Landmark className="h-3.5 w-3.5 text-blue-700" />
+                    <span>Open Banking Tab</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openAddBankModal('bank')}
+                    className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Record Bank / Wallet</span>
+                  </button>
+                </div>
+              </div>
+
+              {bankBalancesSummary.accounts.length === 0 ? (
+                <div className="p-10 text-center">
+                  <Landmark className="mx-auto h-8 w-8 text-slate-300" />
+                  <h3 className="mt-2 text-sm font-semibold text-slate-900">
+                    No bank balances recorded yet
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Record your agency bank accounts, Telebirr wallets, or cash
+                    on hand to reconcile against GL Book Cash.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => openAddBankModal('bank')}
+                    className="no-print mt-4 inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Record First Bank Balance</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
+                      <tr>
+                        <th className="px-5 py-3">Account &amp; Holder</th>
+                        <th className="px-4 py-3">Institution &amp; Branch</th>
+                        <th className="px-4 py-3">Type</th>
+                        <th className="px-4 py-3">Account / Wallet #</th>
+                        <th className="px-4 py-3">As-Of Date</th>
+                        <th className="px-4 py-3 text-right">Balance</th>
+                        <th className="no-print px-5 py-3 text-right">
+                          Actions
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {bankBalancesSummary.accounts.map((acc) => {
+                        const confirming = confirmDeleteBankId === acc.id;
+                        const isDeleting = deletingBankId === acc.id;
+                        return (
+                          <tr
+                            key={acc.id}
+                            className="hover:bg-slate-50/70 transition-colors"
+                          >
+                            <td className="px-5 py-3">
+                              <div className="text-xs font-semibold text-slate-900">
+                                {acc.accountName}
+                                {acc.status === 'inactive' && (
+                                  <span className="ml-1.5 text-[11px] font-medium text-slate-400">
+                                    (Inactive)
+                                  </span>
+                                )}
+                              </div>
+                              {acc.accountHolder && (
+                                <div className="text-xs text-slate-600">
+                                  {acc.accountHolder}
+                                </div>
+                              )}
+                              {acc.notes && (
+                                <div className="text-xs text-slate-500">
+                                  {acc.notes}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-xs text-slate-700">
+                              <div className="font-medium text-slate-800">
+                                {acc.bankName}
+                              </div>
+                              {(acc.branchName || acc.swiftOrShortcode) && (
+                                <div className="text-slate-500">
+                                  {[acc.branchName, acc.swiftOrShortcode]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">
+                              {getBankAccountTypeLabel(acc.accountType)}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-xs text-slate-600 whitespace-nowrap">
+                              {acc.accountNumber || '—'}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
+                              {acc.asOfDate}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                              {formatMoney(acc.balance)}
+                            </td>
+                            <td className="no-print px-5 py-3 text-right whitespace-nowrap">
+                              {confirming ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={isDeleting}
+                                    onClick={() =>
+                                      handleDeleteBankBalance(acc.id)
+                                    }
+                                    className="rounded-md bg-red-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                                  >
+                                    {isDeleting ? 'Deleting...' : 'Confirm'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isDeleting}
+                                    onClick={() => setConfirmDeleteBankId(null)}
+                                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditBankModal(acc)}
+                                    aria-label={`Edit ${acc.accountName}`}
+                                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-blue-700"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                    <span>Edit</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteBankId(acc.id)}
+                                    aria-label={`Delete ${acc.accountName}`}
+                                    className="inline-flex items-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold text-slate-900">
+                      <tr>
+                        <td className="px-5 py-3" colSpan={5}>
+                          Total Recorded Bank &amp; Cash (vs GL Book Cash:{' '}
+                          <span className="font-mono">
+                            {formatMoney(bankBalancesSummary.bookCashBalance)}
+                          </span>
+                          )
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono text-blue-700 tabular-nums whitespace-nowrap">
+                          {formatMoney(
+                            bankBalancesSummary.totalRecordedBalance
+                          )}
+                        </td>
+                        <td className="no-print px-5 py-3" />
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              )}
+            </section>
+          </motion.div>
+        )}
       </div>
+
+      {/* Record / Edit Bank Balance Modal */}
+      <Modal
+        open={bankModalOpen}
+        title={
+          editingBank
+            ? 'Edit Bank Account / Wallet'
+            : 'Record Bank or Wallet Balance'
+        }
+        subtitle="Log current bank, Telebirr / digital wallet, or cash balance for reconciliation"
+        onClose={() => setBankModalOpen(false)}
+      >
+        <form onSubmit={handleSaveBankBalance} className="space-y-4">
+          {bankFormError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
+            >
+              {bankFormError}
+            </div>
+          )}
+
+          <div>
+            <label
+              htmlFor="bank-account-type"
+              className="block text-xs font-semibold text-slate-700 mb-1"
+            >
+              Channel Type *
+            </label>
+            <select
+              id="bank-account-type"
+              value={bankForm.accountType}
+              onChange={(e) =>
+                setBankForm({
+                  ...bankForm,
+                  accountType: e.target.value as BankAccountType,
+                })
+              }
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+            >
+              <option value="bank">Bank Account</option>
+              <option value="mobile_money">
+                Digital Wallet (Telebirr, CBE Birr, M-Pesa…)
+              </option>
+              <option value="cash">Cash on Hand</option>
+            </select>
+          </div>
+
+          {(bankForm.accountType === 'bank' ||
+            bankForm.accountType === 'mobile_money') && (
+            <div>
+              <p className="text-xs font-semibold text-slate-700 mb-1.5">
+                {bankForm.accountType === 'mobile_money'
+                  ? 'Quick-Pick Digital Wallet'
+                  : 'Quick-Pick Ethiopian Bank'}
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {(bankForm.accountType === 'mobile_money'
+                  ? DIGITAL_WALLET_PRESETS
+                  : ETHIOPIAN_BANK_PRESETS
+                ).map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => applyBankPreset(preset)}
+                    className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      bankForm.bankName === preset.bankName
+                        ? 'border-blue-700 bg-blue-50 text-blue-800'
+                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label
+                htmlFor="bank-account-name"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                {bankForm.accountType === 'mobile_money'
+                  ? 'Wallet Label *'
+                  : 'Account Label *'}
+              </label>
+              <input
+                id="bank-account-name"
+                type="text"
+                required
+                value={bankForm.accountName}
+                onChange={(e) =>
+                  setBankForm({ ...bankForm, accountName: e.target.value })
+                }
+                placeholder={
+                  bankForm.accountType === 'mobile_money'
+                    ? 'e.g., Telebirr Merchant Wallet'
+                    : 'e.g., CBE Agency Operating'
+                }
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="bank-institution"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                {bankForm.accountType === 'mobile_money'
+                  ? 'Wallet Provider *'
+                  : 'Bank / Institution *'}
+              </label>
+              <input
+                id="bank-institution"
+                type="text"
+                required
+                value={bankForm.bankName}
+                onChange={(e) =>
+                  setBankForm({ ...bankForm, bankName: e.target.value })
+                }
+                placeholder={
+                  bankForm.accountType === 'mobile_money'
+                    ? 'e.g., Ethio Telecom (Telebirr)'
+                    : 'e.g., Commercial Bank of Ethiopia'
+                }
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label
+                htmlFor="bank-account-number"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                {bankForm.accountType === 'mobile_money'
+                  ? 'Wallet Phone / Merchant ID'
+                  : 'Account Number'}
+              </label>
+              <input
+                id="bank-account-number"
+                type="text"
+                value={bankForm.accountNumber}
+                onChange={(e) =>
+                  setBankForm({ ...bankForm, accountNumber: e.target.value })
+                }
+                placeholder={
+                  bankForm.accountType === 'mobile_money'
+                    ? '+251911245890 or Merchant ID'
+                    : 'e.g., 100048291042'
+                }
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="bank-account-holder"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Account / Wallet Holder
+              </label>
+              <input
+                id="bank-account-holder"
+                type="text"
+                value={bankForm.accountHolder}
+                onChange={(e) =>
+                  setBankForm({ ...bankForm, accountHolder: e.target.value })
+                }
+                placeholder="e.g., Nexgrid Digital Solutions"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label
+                htmlFor="bank-branch-name"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                {bankForm.accountType === 'mobile_money'
+                  ? 'Wallet Service / Tier'
+                  : 'Branch Name'}
+              </label>
+              <input
+                id="bank-branch-name"
+                type="text"
+                value={bankForm.branchName}
+                onChange={(e) =>
+                  setBankForm({ ...bankForm, branchName: e.target.value })
+                }
+                placeholder={
+                  bankForm.accountType === 'mobile_money'
+                    ? 'e.g., Telebirr Merchant / SuperApp'
+                    : 'e.g., Bole Medhanialem Branch'
+                }
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="bank-swift-shortcode"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                {bankForm.accountType === 'mobile_money'
+                  ? 'USSD / Shortcode'
+                  : 'SWIFT / BIC'}
+              </label>
+              <input
+                id="bank-swift-shortcode"
+                type="text"
+                value={bankForm.swiftOrShortcode}
+                onChange={(e) =>
+                  setBankForm({ ...bankForm, swiftOrShortcode: e.target.value })
+                }
+                placeholder={
+                  bankForm.accountType === 'mobile_money'
+                    ? 'e.g., *127#'
+                    : 'e.g., CBETETAA'
+                }
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+            <div>
+              <label
+                htmlFor="bank-balance-amount"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Balance (ETB) *
+              </label>
+              <input
+                id="bank-balance-amount"
+                type="number"
+                required
+                min="0"
+                step="0.01"
+                value={bankForm.balance}
+                onChange={(e) =>
+                  setBankForm({ ...bankForm, balance: e.target.value })
+                }
+                placeholder="0.00"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="bank-as-of-date"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                As-Of Date *
+              </label>
+              <input
+                id="bank-as-of-date"
+                type="date"
+                required
+                value={bankForm.asOfDate}
+                onChange={(e) =>
+                  setBankForm({ ...bankForm, asOfDate: e.target.value })
+                }
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="bank-status"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Status
+              </label>
+              <select
+                id="bank-status"
+                value={bankForm.status}
+                onChange={(e) =>
+                  setBankForm({
+                    ...bankForm,
+                    status:
+                      e.target.value === 'inactive' ? 'inactive' : 'active',
+                  })
+                }
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+              >
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="bank-notes"
+              className="block text-xs font-semibold text-slate-700 mb-1"
+            >
+              Notes
+            </label>
+            <textarea
+              id="bank-notes"
+              rows={2}
+              value={bankForm.notes}
+              onChange={(e) =>
+                setBankForm({ ...bankForm, notes: e.target.value })
+              }
+              placeholder="Statement reference or reconciliation note..."
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setBankModalOpen(false)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={bankSaving}
+              className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+            >
+              {bankSaving
+                ? 'Saving...'
+                : editingBank
+                  ? 'Update Account'
+                  : 'Save Account'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

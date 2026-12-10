@@ -10,6 +10,7 @@
 7. **Temporal & Structural Integrity**: Every document enforces strict `keys().hasAll(...)` + `keys().hasOnly(...)`, string `.size()` limits, bounded `items` list (`size >= 1 && size <= 50`), and server-validated `createdAt == request.time` / `updatedAt == request.time`.
 8. **Master Email OTP Relay Config**: `/meta/otpConfig` contains zero PII and is only `get`-able (never `list`-able) so the activation screen can invoke the configured Google Apps Script relay URL (`https://script.google.com/.../exec`). Only `isMasterAdmin()` can create or update `/meta/otpConfig`, and `relayUrl` must match the strict Google Apps Script `/exec` pattern.
 9. **SMS Delivery Relay Config**: `/meta/smsConfig` contains zero secret API keys (API keys stay inside the Master Admin's private Google Apps Script) and is `get`-able only by verified active team members (`isTeamMember()`), never unauthenticated users. Only `isMasterAdmin()` can create or update `/meta/smsConfig`, and `relayUrl` must match the strict Google Apps Script `/exec` pattern.
+10. **Bank Balances Isolation & Validation**: `/bankBalances/{bankBalanceId}` is accessible strictly to `isTeamMember()` (`isMasterAdmin()` or active verified staff), enforces non-negative numeric `balance`, bounded `accountType` (`bank`, `mobile_money`, `cash`), strict `hasAll`/`hasOnly` keys, and server-validated timestamps (`createdAt == request.time`, `updatedAt == request.time`).
 
 ## 2. The "Dirty Dozen" Payloads (Expected: PERMISSION_DENIED)
 1. **Unauthenticated read of customers**: `GET /customers/1` with `auth = null` -> DENIED.
@@ -26,3 +27,5 @@
 12. **Public price tampering**: `UPDATE /publicDocuments/{token}` attempting to change `totalAmount: 1` or `items` alongside `baseStatus: 'accepted'` as `auth = null` -> DENIED (`affectedKeys().hasOnly` rejects).
 13. **Arbitrary webhook URL injection in meta/otpConfig**: `UPDATE /meta/otpConfig` with `relayUrl: "https://evil.example.com/steal"` or non-master auth -> DENIED.
 14. **Unauthenticated read or arbitrary webhook injection in meta/smsConfig**: `GET /meta/smsConfig` with `auth = null` OR `UPDATE /meta/smsConfig` with `relayUrl: "https://evil.example.com/sms"` -> DENIED.
+15. **Negative bank balance or shadow field injection**: `CREATE /bankBalances/999` with `balance: -100` or extra `{ reconciled: true }` -> DENIED.
+16. **Unauthorized read/write of bankBalances**: `LIST /bankBalances` or `CREATE /bankBalances/999` with `auth = null` or non-team verified Google user -> DENIED.
