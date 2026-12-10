@@ -673,12 +673,52 @@ test('validateBankBalanceInput and getBankAccountTypeLabel validate and label ba
   );
 });
 
-test('ETHIOPIAN_BANK_PRESETS and DIGITAL_WALLET_PRESETS provide Ethiopian banks and Telebirr/mobile wallets', () => {
+test('ETHIOPIAN_BANK_PRESETS and DIGITAL_WALLET_PRESETS provide all Ethiopian banks and Telebirr/mobile wallets', () => {
+  assert.equal(ETHIOPIAN_BANK_PRESETS.length, 32);
   const bankLabels = ETHIOPIAN_BANK_PRESETS.map((p) => p.label);
-  assert.ok(bankLabels.includes('CBE'));
-  assert.ok(bankLabels.includes('Awash Bank'));
-  assert.ok(bankLabels.includes('Abyssinia'));
+  const bankNames = ETHIOPIAN_BANK_PRESETS.map((p) => p.bankName);
+  assert.equal(new Set(bankLabels).size, ETHIOPIAN_BANK_PRESETS.length);
+  assert.equal(new Set(bankNames).size, ETHIOPIAN_BANK_PRESETS.length);
+  for (const expected of [
+    'Commercial Bank of Ethiopia',
+    'Awash Bank',
+    'Bank of Abyssinia',
+    'Dashen Bank',
+    'Cooperative Bank of Oromia',
+    'Hibret Bank',
+    'Wegagen Bank',
+    'Nib International Bank',
+    'Zemen Bank',
+    'Oromia Bank',
+    'Lion International Bank',
+    'Bunna Bank',
+    'Berhan Bank',
+    'Abay Bank',
+    'Addis International Bank',
+    'Global Bank Ethiopia',
+    'Enat Bank',
+    'ZamZam Bank',
+    'Hijra Bank',
+    'Goh Betoch Bank',
+    'Amhara Bank',
+    'Tsedey Bank',
+    'Siinqee Bank',
+    'Ahadu Bank',
+    'Tsehay Bank',
+    'Gadaa Bank',
+    'Shabelle Bank',
+    'Rammis Bank',
+    'Siket Bank',
+    'Sidama Bank',
+    'Omo Bank',
+    'Development Bank of Ethiopia',
+  ]) {
+    assert.ok(bankNames.includes(expected), `Missing Ethiopian bank: ${expected}`);
+  }
   assert.ok(ETHIOPIAN_BANK_PRESETS.every((p) => p.accountType === 'bank'));
+  assert.ok(
+    ETHIOPIAN_BANK_PRESETS.every((p) => /^[A-Z]{4}ET[A-Z0-9]{2}$/.test(p.swiftOrShortcode))
+  );
 
   const walletLabels = DIGITAL_WALLET_PRESETS.map((p) => p.label);
   assert.ok(walletLabels.includes('Telebirr'));

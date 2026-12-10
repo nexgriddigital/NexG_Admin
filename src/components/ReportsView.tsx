@@ -2549,12 +2549,25 @@ export function ReportsView({
           {(bankForm.accountType === 'bank' ||
             bankForm.accountType === 'mobile_money') && (
             <div>
-              <p className="text-xs font-semibold text-slate-700 mb-1.5">
-                {bankForm.accountType === 'mobile_money'
-                  ? 'Quick-Pick Digital Wallet'
-                  : 'Quick-Pick Ethiopian Bank'}
-              </p>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex items-center justify-between mb-1.5">
+                <p className="text-xs font-semibold text-slate-700">
+                  {bankForm.accountType === 'mobile_money'
+                    ? 'Quick-Pick Digital Wallet'
+                    : 'Quick-Pick Ethiopian Bank'}
+                </p>
+                <span className="text-[11px] font-medium text-slate-400">
+                  {bankForm.accountType === 'mobile_money'
+                    ? `${DIGITAL_WALLET_PRESETS.length} wallets`
+                    : `${ETHIOPIAN_BANK_PRESETS.length} banks`}
+                </span>
+              </div>
+              <div
+                className={`flex flex-wrap gap-1.5 ${
+                  bankForm.accountType === 'bank'
+                    ? 'max-h-36 overflow-y-auto rounded-lg border border-slate-200/80 bg-slate-50/40 p-2'
+                    : ''
+                }`}
+              >
                 {(bankForm.accountType === 'mobile_money'
                   ? DIGITAL_WALLET_PRESETS
                   : ETHIOPIAN_BANK_PRESETS
@@ -2566,7 +2579,7 @@ export function ReportsView({
                     className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
                       bankForm.bankName === preset.bankName
                         ? 'border-blue-700 bg-blue-50 text-blue-800'
-                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
                     }`}
                   >
                     {preset.label}
