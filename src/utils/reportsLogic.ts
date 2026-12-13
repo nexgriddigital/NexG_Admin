@@ -13,6 +13,7 @@ import type {
 } from '../types';
 import {
   calculateDomainDaysRemaining,
+  formatMoney,
   getBankAccountTypeLabel,
   getDomainExpiryStatus,
   parsePaymentMethod,
@@ -1783,3 +1784,457 @@ export function buildReportCsv(
     csvContent: serializeCsvRows(headers, rows),
   };
 }
+
+export interface ReportPdfSummaryCard {
+  label: string;
+  value: string;
+}
+
+export interface ReportPdfSection {
+  heading: string;
+  headers: string[];
+  colAligns?: Array<'left' | 'right'>;
+  rows: string[][];
+  totalsRow?: string[];
+}
+
+export interface ReportPdfExportPayload {
+  filename: string;
+  title: string;
+  subtitle: string;
+  orientation: 'portrait' | 'landscape';
+  summaryCards: ReportPdfSummaryCard[];
+  sections: ReportPdfSection[];
+}
+
+export function buildReportPdfPayload(
+  tab: ReportTabId,
+  snapshot: AgencySnapshot,
+  bounds: DateRangeBounds,
+  glAccountFilter: 'all' | AccountCode = 'all',
+  referenceDate: Date = new Date()
+): ReportPdfExportPayload {
+  const dateStamp = toIsoDateUtc(referenceDate);
+  const filtered = filterSnapshotByPeriod(snapshot, bounds);
+
+  if (tab === 'financial') {
+    const fin = buildFinancialReport(filtered.payments, filtered.expenses);
+    return {
+      filename: `nexgrid-financial-pnl-${dateStamp}.pdf`,
+      title: 'Financial P&L Report',
+      subtitle: `Period: ${bounds.label} · Generated ${dateStamp}`,
+      orientation: 'portrait',
+      summaryCards: [
+        { label: 'Collected Revenue', value: formatMoney(fin.collectedRevenue) },
+        { label: 'Direct CoGS', value: formatMoney(fin.totalCogs) },
+        { label: 'Net Agency Profit', value: formatMoney(fin.netAgencyProfit) },
+        { label: 'Retained Cash', value: formatMoney(fin.retainedCashBalance) },
+      ],
+      sections: [
+        {
+          heading: 'Monthly Cashflow Breakdown',
+          headers: ['Month', 'Collected', 'CoGS', 'Net Profit', 'Drawings', 'Retained'],
+          colAligns: ['left', 'right', 'right', 'right', 'right', 'right'],
+          rows: fin.monthlyRows.map((m) => [
+            m.label,
+            formatMoney(m.revenue),
+            formatMoney(m.cogs),
+            formatMoney(m.netProfit),
+            formatMoney(m.drawings),
+            formatMoney(m.retained),
+          ]),
+          totalsRow: [
+            `Total (${bounds.label})`,
+            formatMoney(fin.collectedRevenue),
+            formatMoney(fin.totalCogs),
+            formatMoney(fin.netAgencyProfit),
+            formatMoney(fin.ownersDrawings),
+            formatMoney(fin.retainedCashBalance),
+          ],
+        },
+        {
+          heading: 'Collections by Payment Method',
+          headers: ['Method', 'Payments', 'Collected Amount', 'Share'],
+          colAligns: ['left', 'right', 'right', 'right'],
+          rows: fin.paymentMethods.map((pm) => [
+            pm.method,
+            String(pm.count),
+            formatMoney(pm.collectedAmount),
+            `${pm.sharePct}%`,
+          ]),
+        },
+      ],
+    };
+  }
+
+  if (tab === 'general_ledger') {
+    const gl = buildGeneralLedgerReport(snapshot, bounds, glAccountFilter);
+    return {
+      filename: `nexgrid-general-ledger-${dateStamp}.pdf`,
+      title: 'General Ledger',
+      subtitle: `Period: ${bounds.label} · Account: ${
+        gl.selectedAccount
+          ? `${gl.selectedAccount.code} ${gl.selectedAccount.name}`
+          : 'All Accounts'
+      } · Generated ${dateStamp}`,
+      orientation: 'landscape',
+      summaryCards: [
+        { label: 'Journal Lines', value: String(gl.entryCount) },
+        { label: 'Period Debits', value: formatMoney(gl.totalDebits) },
+        { label: 'Period Credits', value: formatMoney(gl.totalCredits) },
+        { label: 'Status', value: gl.isBalanced ? 'Balanced' : 'Unbalanced' },
+      ],
+      sections: [
+        {
+          heading: 'Journal Entries',
+          headers: [
+            'Date',
+            'Entry ID',
+            'Account',
+            'Description',
+            'Counterparty',
+            'Debit',
+            'Credit',
+          ],
+          colAligns: ['left', 'left', 'left', 'left', 'left', 'right', 'right'],
+          rows: gl.rows.map((r) => [
+            r.date,
+            r.entryId,
+            `${r.accountCode} ${r.accountName}`,
+            r.description,
+            r.counterparty || '-',
+            r.debit > 0 ? formatMoney(r.debit) : '-',
+            r.credit > 0 ? formatMoney(r.credit) : '-',
+          ]),
+          totalsRow: [
+            '',
+            '',
+            `Total (${bounds.label})`,
+            '',
+            gl.isBalanced ? 'Balanced' : 'Unbalanced',
+            formatMoney(gl.totalDebits),
+            formatMoney(gl.totalCredits),
+          ],
+        },
+      ],
+    };
+  }
+
+  if (tab === 'trial_balance') {
+    const tb = buildTrialBalanceReport(snapshot, bounds);
+    return {
+      filename: `nexgrid-trial-balance-${dateStamp}.pdf`,
+      title: 'Trial Balance',
+      subtitle: `Period: ${bounds.label} · Generated ${dateStamp}`,
+      orientation: 'landscape',
+      summaryCards: [
+        { label: 'Period Debits', value: formatMoney(tb.totalPeriodDebits) },
+        { label: 'Period Credits', value: formatMoney(tb.totalPeriodCredits) },
+        { label: 'Ending Debits', value: formatMoney(tb.totalEndingDebits) },
+        {
+          label: 'Bank vs Book Variance',
+          value: formatMoney(tb.reconciliationVariance),
+        },
+      ],
+      sections: [
+        {
+          heading: 'Account Trial Balance',
+          headers: [
+            'Code',
+            'Account Name',
+            'Category',
+            'Opening Dr',
+            'Opening Cr',
+            'Period Dr',
+            'Period Cr',
+            'Closing Dr',
+            'Closing Cr',
+          ],
+          colAligns: [
+            'left',
+            'left',
+            'left',
+            'right',
+            'right',
+            'right',
+            'right',
+            'right',
+            'right',
+          ],
+          rows: tb.rows.map((r) => [
+            r.code,
+            r.name,
+            r.category.toUpperCase(),
+            formatMoney(r.openingDebit),
+            formatMoney(r.openingCredit),
+            formatMoney(r.periodDebits),
+            formatMoney(r.periodCredits),
+            formatMoney(r.endingDebit),
+            formatMoney(r.endingCredit),
+          ]),
+          totalsRow: [
+            '',
+            `Total (${bounds.label})`,
+            tb.isEndingBalanced ? 'BALANCED' : 'UNBALANCED',
+            formatMoney(tb.totalOpeningDebits),
+            formatMoney(tb.totalOpeningCredits),
+            formatMoney(tb.totalPeriodDebits),
+            formatMoney(tb.totalPeriodCredits),
+            formatMoney(tb.totalEndingDebits),
+            formatMoney(tb.totalEndingCredits),
+          ],
+        },
+      ],
+    };
+  }
+
+  if (tab === 'bank_balances') {
+    const bankSummary = buildBankBalancesSummary(
+      snapshot.bankBalances || [],
+      snapshot.payments,
+      snapshot.expenses
+    );
+    return {
+      filename: `nexgrid-bank-balances-${dateStamp}.pdf`,
+      title: 'Bank & Cash Balances Reconciliation',
+      subtitle: `Snapshot as of ${bankSummary.latestAsOfDate || dateStamp}`,
+      orientation: 'landscape',
+      summaryCards: [
+        {
+          label: 'Total Recorded Cash',
+          value: formatMoney(bankSummary.totalRecordedBalance),
+        },
+        { label: 'Book Cash (1010)', value: formatMoney(bankSummary.bookCashBalance) },
+        {
+          label: 'Reconciliation Variance',
+          value: formatMoney(bankSummary.reconciliationVariance),
+        },
+        { label: 'Accounts', value: String(bankSummary.accountCount) },
+      ],
+      sections: [
+        {
+          heading: 'Recorded Bank, Mobile Money & Cash Accounts',
+          headers: [
+            'Account Name',
+            'Institution / Provider',
+            'Type',
+            'Account / Wallet #',
+            'Status',
+            'As-Of Date',
+            'Balance',
+          ],
+          colAligns: ['left', 'left', 'left', 'left', 'left', 'left', 'right'],
+          rows: bankSummary.accounts.map((acc) => [
+            acc.accountName,
+            acc.bankName,
+            getBankAccountTypeLabel(acc.accountType),
+            acc.accountNumber,
+            acc.status === 'inactive' ? 'Inactive' : 'Active',
+            acc.asOfDate,
+            formatMoney(acc.balance),
+          ]),
+          totalsRow: [
+            'Total Recorded Balance',
+            '',
+            '',
+            '',
+            '',
+            bankSummary.latestAsOfDate || dateStamp,
+            formatMoney(bankSummary.totalRecordedBalance),
+          ],
+        },
+      ],
+    };
+  }
+
+  if (tab === 'receivables') {
+    const rec = buildReceivablesAgingReport(
+      snapshot.payments,
+      snapshot.documents,
+      referenceDate
+    );
+    return {
+      filename: `nexgrid-receivables-aging-${dateStamp}.pdf`,
+      title: 'Receivables Aging Report',
+      subtitle: `Point-in-time receivables as of ${dateStamp}`,
+      orientation: 'portrait',
+      summaryCards: [
+        { label: 'Total Outstanding', value: formatMoney(rec.totalOutstanding) },
+        { label: 'Overdue Amount', value: formatMoney(rec.overdueAmount) },
+        { label: 'Current Balance', value: formatMoney(rec.currentAmount) },
+        { label: 'Open Contracts', value: String(rec.openContractsCount) },
+      ],
+      sections: [
+        {
+          heading: 'Aging Buckets',
+          headers: ['Bucket', 'Contracts', 'Balance Due'],
+          colAligns: ['left', 'right', 'right'],
+          rows: rec.buckets.map((b) => [
+            b.label,
+            String(b.count),
+            formatMoney(b.amount),
+          ]),
+        },
+        {
+          heading: 'Open Client Balances',
+          headers: ['Customer', 'Project / Contract', 'Due Date', 'Paid', 'Balance Due'],
+          colAligns: ['left', 'left', 'left', 'right', 'right'],
+          rows: rec.rows.map((r) => [
+            r.customerName,
+            r.projectTitle,
+            r.dueDate || '-',
+            formatMoney(r.paidAmount),
+            formatMoney(r.balanceDue),
+          ]),
+          totalsRow: [
+            'Total Open Receivables',
+            `${rec.openContractsCount} contracts`,
+            '',
+            '',
+            formatMoney(rec.totalOutstanding),
+          ],
+        },
+      ],
+    };
+  }
+
+  if (tab === 'clients') {
+    const clients = buildClientRevenueReport(
+      snapshot.customers,
+      filtered.payments,
+      snapshot.domains,
+      filtered.documents,
+      snapshot.projects
+    );
+    return {
+      filename: `nexgrid-client-revenue-${dateStamp}.pdf`,
+      title: 'Client Revenue Report',
+      subtitle: `Period: ${bounds.label} · Generated ${dateStamp}`,
+      orientation: 'landscape',
+      summaryCards: [
+        { label: 'Total Clients', value: String(clients.totalClients) },
+        { label: 'Active Clients', value: String(clients.activeClients) },
+        { label: 'Total Collected', value: formatMoney(clients.totalCollected) },
+        { label: 'Total Outstanding', value: formatMoney(clients.totalOutstanding) },
+      ],
+      sections: [
+        {
+          heading: 'Revenue by Client',
+          headers: [
+            'Client',
+            'Company',
+            'Projects',
+            'Domains',
+            'Contracted',
+            'Collected',
+            'Outstanding',
+            'Share',
+          ],
+          colAligns: ['left', 'left', 'right', 'right', 'right', 'right', 'right', 'right'],
+          rows: clients.rows.map((r) => [
+            r.customer.name,
+            r.customer.company || '-',
+            String(r.projectCount),
+            String(r.domainCount),
+            formatMoney(r.contractedTotal),
+            formatMoney(r.collectedTotal),
+            formatMoney(r.outstandingTotal),
+            `${r.revenueSharePct}%`,
+          ]),
+          totalsRow: [
+            `Total (${clients.totalClients} clients)`,
+            '',
+            '',
+            '',
+            '',
+            formatMoney(clients.totalCollected),
+            formatMoney(clients.totalOutstanding),
+            '100%',
+          ],
+        },
+      ],
+    };
+  }
+
+  if (tab === 'domains') {
+    const dom = buildDomainPortfolioReport(snapshot.domains, referenceDate);
+    return {
+      filename: `nexgrid-domain-renewals-${dateStamp}.pdf`,
+      title: 'Domain Portfolio & Renewal Schedule',
+      subtitle: `Snapshot as of ${dateStamp}`,
+      orientation: 'portrait',
+      summaryCards: [
+        { label: 'Total Domains', value: String(dom.totalDomains) },
+        { label: 'Due <= 30 Days', value: formatMoney(dom.dueWithin30DaysFee) },
+        { label: 'Due <= 90 Days', value: formatMoney(dom.dueWithin90DaysFee) },
+        { label: 'Annual Portfolio', value: formatMoney(dom.annualPortfolioFee) },
+      ],
+      sections: [
+        {
+          heading: 'Domain Renewal Schedule',
+          headers: ['Domain', 'Client', 'Registrar', 'Expiry Date', 'Days Left', 'Fee'],
+          colAligns: ['left', 'left', 'left', 'left', 'right', 'right'],
+          rows: dom.rows.map((r) => [
+            r.domain.domainName,
+            r.domain.customerName || 'Customer',
+            r.domain.registrar,
+            r.domain.expiryDate,
+            String(r.daysRemaining),
+            formatMoney(r.domain.renewalFee),
+          ]),
+          totalsRow: [
+            `Total (${dom.totalDomains} domains)`,
+            '',
+            '',
+            '',
+            '',
+            formatMoney(dom.annualPortfolioFee),
+          ],
+        },
+      ],
+    };
+  }
+
+  const ops = buildOperationsReport(filtered.documents, filtered.smsLogs);
+  return {
+    filename: `nexgrid-pipeline-sms-report-${dateStamp}.pdf`,
+    title: 'Pipeline & SMS Operations Report',
+    subtitle: `Period: ${bounds.label} · Generated ${dateStamp}`,
+    orientation: 'portrait',
+    summaryCards: [
+      { label: 'Quotes Issued', value: String(ops.totalQuotes) },
+      { label: 'Quote Win Rate', value: `${ops.quoteWinRatePct}%` },
+      { label: 'Invoices Billed', value: formatMoney(ops.invoicedValue) },
+      { label: 'SMS Dispatches', value: String(ops.totalSms) },
+    ],
+    sections: [
+      {
+        heading: 'Quotes & Invoices Summary',
+        headers: ['Category', 'Metric', 'Count', 'Amount / Detail'],
+        colAligns: ['left', 'left', 'right', 'right'],
+        rows: [
+          ['Quotes', 'Total Quotes Issued', String(ops.totalQuotes), formatMoney(ops.quotedValue)],
+          ['Quotes', 'Accepted Quotes', String(ops.acceptedQuotes), formatMoney(ops.acceptedValue)],
+          ['Quotes', 'Declined Quotes', String(ops.declinedQuotes), `${ops.quoteWinRatePct}% win rate`],
+          ['Invoices', 'Total Invoices', String(ops.totalInvoices), formatMoney(ops.invoicedValue)],
+          ['Invoices', 'Collected on Invoices', String(ops.paidInvoices), formatMoney(ops.invoicedCollected)],
+          ['Invoices', 'Outstanding on Invoices', String(ops.overdueInvoices), formatMoney(ops.invoicedOutstanding)],
+          ['Invoices', 'Tax Billed', String(ops.totalInvoices), formatMoney(ops.taxCollectedOrBilled)],
+        ],
+      },
+      {
+        heading: 'SMS Delivery Breakdown',
+        headers: ['Category', 'Total', 'Gateway Sent', 'Manual Logged', 'Failed'],
+        colAligns: ['left', 'right', 'right', 'right', 'right'],
+        rows: ops.smsByCategory.map((c) => [
+          c.label,
+          String(c.total),
+          String(c.sentCount),
+          String(c.loggedCount),
+          String(c.failedCount),
+        ]),
+      },
+    ],
+  };
+}
+

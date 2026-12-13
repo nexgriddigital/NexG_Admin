@@ -10,6 +10,7 @@ import {
   buildOperationsReport,
   buildReceivablesAgingReport,
   buildReportCsv,
+  buildReportPdfPayload,
   buildTrialBalanceReport,
   escapeCsvCell,
   filterSnapshotByPeriod,
@@ -510,3 +511,26 @@ test('buildBankBalancesSummary and CSV exports for general_ledger, trial_balance
   assert.match(bankCsv.csvContent, /TOTAL RECORDED BANK & CASH,,,,,,,,2026-11-30,2000/);
 });
 
+test('buildReportPdfPayload builds structured PDF data for all 8 report tabs', () => {
+  const bounds = resolveReportDateRange('all');
+  const ref = new Date('2026-12-13T12:00:00Z');
+  const tabs = [
+    'financial',
+    'general_ledger',
+    'trial_balance',
+    'bank_balances',
+    'receivables',
+    'clients',
+    'domains',
+    'operations',
+  ] as const;
+
+  for (const tab of tabs) {
+    const payload = buildReportPdfPayload(tab, SAMPLE_SNAPSHOT, bounds, 'all', ref);
+    assert.match(payload.filename, /^nexgrid-.*-2026-12-13\.pdf$/);
+    assert.ok(payload.title.length > 0);
+    assert.ok(payload.summaryCards.length === 4);
+    assert.ok(payload.sections.length >= 1);
+    assert.ok(payload.sections[0].headers.length >= 3);
+  }
+});

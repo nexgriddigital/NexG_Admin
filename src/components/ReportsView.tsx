@@ -6,6 +6,7 @@ import {
   BookOpen,
   CheckCircle2,
   Download,
+  FileDown,
   FileSpreadsheet,
   Globe,
   Landmark,
@@ -54,6 +55,7 @@ import {
   buildOperationsReport,
   buildReceivablesAgingReport,
   buildReportCsv,
+  buildReportPdfPayload,
   buildTrialBalanceReport,
   filterSnapshotByPeriod,
   resolveReportDateRange,
@@ -61,6 +63,7 @@ import {
   type ReportPeriodPreset,
   type ReportTabId,
 } from '../utils/reportsLogic';
+import { downloadReportPdf } from '../utils/reportPdf';
 
 interface ReportsViewProps {
   snapshot: AgencySnapshot;
@@ -151,6 +154,7 @@ export function ReportsView({
   );
   const [clientSearch, setClientSearch] = useState('');
   const [exportMessage, setExportMessage] = useState<string | null>(null);
+  const [savingPdf, setSavingPdf] = useState(false);
 
   // General Ledger filter states
   const [glAccountFilter, setGlAccountFilter] = useState<'all' | AccountCode>('all');
@@ -413,6 +417,27 @@ export function ReportsView({
     window.print();
   }
 
+  async function handleSaveReportPdf() {
+    setSavingPdf(true);
+    setExportMessage(null);
+    try {
+      const payload = buildReportPdfPayload(
+        activeReport,
+        snapshot,
+        bounds,
+        glAccountFilter
+      );
+      await downloadReportPdf(payload);
+      setExportMessage(`Saved ${payload.filename}`);
+    } catch (err) {
+      setExportMessage(
+        err instanceof Error ? err.message : 'Unable to generate PDF report.'
+      );
+    } finally {
+      setSavingPdf(false);
+    }
+  }
+
   const maxMonthlyBar = useMemo(() => {
     let peak = 1;
     for (const row of financialReport.monthlyRows) {
@@ -473,10 +498,20 @@ export function ReportsView({
             <button
               type="button"
               onClick={handlePrintReport}
-              className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
             >
               <Printer className="h-3.5 w-3.5" />
-              <span>Print / Save PDF</span>
+              <span>Print</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={savingPdf}
+              onClick={handleSaveReportPdf}
+              className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+            >
+              <FileDown className="h-3.5 w-3.5" />
+              <span>{savingPdf ? 'Saving PDF...' : 'Save PDF'}</span>
             </button>
           </div>
         </div>
